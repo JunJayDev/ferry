@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="175" height="52" viewBox="0 0 175 52">
+<rect width="175" height="52" rx="26" fill="#0b6f86"/>
+<g fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="translate(28 15)"><path d="M10 2v13M4.5 10 10 15.5 15.5 10M3 20h14"/></g>
+<text x="56" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="17" font-weight="600" fill="#ffffff">下载 Mac 版</text>
+</svg>

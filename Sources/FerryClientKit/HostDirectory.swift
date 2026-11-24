@@ -1,0 +1,369 @@
+import FerryKit
+import Foundation
+import Network
+
+/// The hosts this device knows: those Bonjour finds on the network, those it
+/// can reach over Tailscale from anywhere, and the ones it has paired with.
+/// Main queue.
+public final class HostDirectory {
+    public let identity = DeviceIdentity.current()
+    public let store = PairingStore()
+    public private(set) var found: [DiscoveredHost] = []
+    private var browser: NWBrowser?
+    public var onChange: (() -> Void)?
+    /// Still within the first seconds of looking (`HostSearch.patience`):
+    /// an empty list means "not yet", not "none".
+    public private(set) var searching = false
+    /// The system does not let this app look on the local network.
+    public private(set) var localNetworkDenied = false
+    private var searchEnd: DispatchWorkItem?
+
+    /// The hosts on another network that answer as Ferry Hosts: on a Mac,
+    /// the Macs Tailscale lists; on an iPhone or iPad, the paired Macs at
+    /// the addresses learnt for them.
+    public private(set) var reachable: [DiscoveredHost] = []
+    /// Questions to hosts on another network, and those to single
+    /// addresses, while they are out. Kept apart: one ending must not drop
+    /// the other.
+    private var probes: [HostProbe] = []
+    private var resolving: [HostProbe] = []
+    /// Addresses asked who they are during this run.
+    private var asked: Set<String> = []
+
+    public init() {}
+
+    #if os(macOS)
+    /// What Tailscale on this Mac says. Nil until first asked.
+    public private(set) var tailscale: TailscaleStatus?
+    public private(set) var checkingTailscale = false
+    private var lastTailscaleCheck = Date.distantPast
+    private var lastSummary = ""
+    /// For looking at the window list in states this Mac is not in.
+    public var fixture: Fixture?
+
+    /// A made-up state of the network, read from a file.
+    public struct Fixture {
+        var tailscale: TailscaleStatus
+        var reachable: [DiscoveredHost]
+        var onThisNetwork: [DiscoveredHost]
+        var hasApp: Bool
+        /// Addresses whose Mac is known, as if learnt in earlier runs.
+        var known: [String: String]
+        /// Looking for ever, or refused the local network.
+        var searching: Bool?
+        var localNetworkDenied: Bool
+
+        /// `{"status": <tailscale status --json, or null for not installed>,
+        ///   "hosts": [{"id", "name", "address"}], "lan": [the same],
+        ///   "hasApp": true, "known": {"<address>": "<id>"},
+        ///   "searching": true (never stops looking; false: stopped at once),
+        ///   "localNetworkDenied": true}`
+        public init?(file: String) {
+            guard let data = FileManager.default.contents(atPath: file),
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            func hosts(_ key: String) -> [DiscoveredHost] {
+                (root[key] as? [[String: String]] ?? []).compactMap {
+                    guard let id = $0["id"], let name = $0["name"], let address = $0["address"] else { return nil }
+                    return DiscoveredHost(id: id, name: name, address: address)
+                }
+            }
+            let status = (root["status"] as? [String: Any]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+            tailscale = status.flatMap(Tailscale.parse) ?? TailscaleStatus(state: .notInstalled)
+            reachable = hosts("hosts")
+            onThisNetwork = hosts("lan")
+            hasApp = root["hasApp"] as? Bool ?? true
+            known = root["known"] as? [String: String] ?? [:]
+            searching = root["searching"] as? Bool
+            localNetworkDenied = root["localNetworkDenied"] as? Bool ?? false
+        }
+    }
+
+    /// Whether Tailscale here is the app, which a click can open, or only
+    /// the command line tool.
+    public var tailscaleHasApp: Bool { fixture?.hasApp ?? FileManager.default.fileExists(atPath: Tailscale.app.path) }
+
+    /// Asks Tailscale again and asks every Mac it lists whether it runs
+    /// Ferry Host. Not more often than every 15 seconds unless `force`.
+    public func refreshTailscale(force: Bool = false) {
+        guard !checkingTailscale, force || Date().timeIntervalSince(lastTailscaleCheck) > 15 else { return }
+        lastTailscaleCheck = Date()
+        if let fixture {
+            tailscale = fixture.tailscale
+            reachable = fixture.reachable
+            found = fixture.onThisNetwork
+            onChange?()
+            return
+        }
+        checkingTailscale = true
+        onChange?()
+        Tailscale.status { [weak self] status in
+            guard let self else { return }
+            self.tailscale = status
+            let macs = status.state == .running ? status.peers.filter { $0.isMac && $0.online } : []
+            var answers: [DiscoveredHost] = []
+            var waiting = macs.count
+            func done() {
+                let hosts = answers.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+                let summary = "tailscale: \(status.state.rawValue), \(macs.count) other Mac(s) online, "
+                    + (hosts.isEmpty ? "none answers as Ferry Host" : hosts.map { "\($0.name) at \($0.address)" }.joined(separator: ", "))
+                if summary != self.lastSummary { Log.info(summary) }
+                self.lastSummary = summary
+                self.reachable = hosts
+                self.probes = []
+                self.checkingTailscale = false
+                self.onChange?()
+            }
+            guard waiting > 0 else { return done() }
+            for mac in macs {
+                let probe = HostProbe(host: mac.address)
+                self.probes.append(probe)
+                probe.start { [weak self] identity in
+                    guard let self else { return }
+                    // Not the host on this Mac.
+                    if let identity, identity.id != self.identity.id {
+                        answers.append(DiscoveredHost(id: identity.id, name: identity.name, address: mac.address))
+                        self.remember(address: mac.address, id: identity.id)
+                    }
+                    waiting -= 1
+                    if waiting == 0 { done() }
+                }
+            }
+        }
+    }
+
+    /// Whether what goes to `address` passes through one of Tailscale's
+    /// relays. Nil when it does not go over Tailscale, or Tailscale does not say.
+    public func relayed(_ address: String, completion: @escaping (Bool?) -> Void) {
+        Tailscale.status { status in
+            completion(status.state == .running ? status.peer(at: address)?.direct.map { !$0 } : nil)
+        }
+    }
+
+    /// Whether the Mac at `address` can also be reached from other networks.
+    public func reachableFromAnywhere(_ address: String) -> Bool {
+        guard let id = hostID(for: address) else { return false }
+        return tailscale?.state == .running && reachable.contains { $0.id == id }
+    }
+
+    private var made: Bool { fixture != nil }
+    #else
+    private var made: Bool { false }
+    #endif
+
+    /// Finds out which Mac is at `address` when that is not known, so that a
+    /// host paired under another name (at home by its Bonjour name, away by
+    /// its Tailscale name) is recognised and not asked to pair again.
+    /// `force` asks even if this address was asked before in this run.
+    public func resolve(_ address: String, force: Bool, pairingPort: UInt16 = Ferry.pairingPort,
+                        completion: @escaping () -> Void) {
+        let normalized = Discovery.normalized(address)
+        guard !made, !normalized.isEmpty, hostID(for: address) == nil,
+              force || !asked.contains(normalized) else { return completion() }
+        asked.insert(normalized)
+        let probe = HostProbe(host: address, port: pairingPort)
+        resolving.append(probe)
+        probe.start(timeout: 2) { [weak self, weak probe] identity in
+            if let identity {
+                Log.info("directory: \(address) is \(identity.name) (\(identity.id))")
+                self?.remember(address: address, id: identity.id)
+            } else {
+                Log.info("directory: \(address) does not say who it is")
+            }
+            self?.resolving.removeAll { $0 === probe }
+            completion()
+        }
+    }
+
+    /// Every address learnt for the Mac with this id, the one used last first.
+    public func addresses(for id: String) -> [String] {
+        let order = UserDefaults.standard.stringArray(forKey: "hostAddressOrder") ?? []
+        let known = remembered.filter { $0.value == id }.map(\.key)
+        return known.sorted { (order.firstIndex(of: $0) ?? .max, $0) < (order.firstIndex(of: $1) ?? .max, $1) }
+    }
+
+    /// Asks each of `addresses` who is there, all at once, and answers with
+    /// the first that is the Mac with this id; nil when none is within
+    /// `timeout`. For a device that knows a Mac under several names (at
+    /// home, on Tailscale) and cannot know which one works where it is now.
+    public func locate(id: String, among addresses: [String], timeout: TimeInterval = 3,
+                       completion: @escaping (String?) -> Void) {
+        var waiting = addresses.count
+        var answered = false
+        guard waiting > 0 else { return completion(nil) }
+        var asking: [HostProbe] = []
+        for address in addresses {
+            let probe = HostProbe(host: address)
+            asking.append(probe)
+            probes.append(probe)
+            probe.start(timeout: timeout) { [weak self] identity in
+                waiting -= 1
+                guard !answered else { return }
+                if identity?.id == id {
+                    answered = true
+                    self?.remember(address: address, id: id)
+                    self?.probes.removeAll { probe in asking.contains { $0 === probe } }
+                    completion(address)
+                } else if waiting == 0 {
+                    self?.probes.removeAll { probe in asking.contains { $0 === probe } }
+                    completion(nil)
+                }
+            }
+        }
+    }
+
+    /// Another address of the Mac at `address`, when it is seen under one:
+    /// on this network, else over Tailscale. A Mac used at home by its
+    /// Bonjour name is reached by its Tailscale name when away, and back.
+    public func alternative(to address: String) -> String? {
+        guard let id = hostID(for: address) else { return nil }
+        let here = Discovery.normalized(address)
+        return (found + reachable).first { $0.id == id && Discovery.normalized($0.address) != here }?.address
+    }
+
+    /// Looks for hosts on this network until stopped; `searching` is true
+    /// for the first `HostSearch.patience` seconds. Called again, it looks
+    /// afresh.
+    public func startBrowsing() {
+        browser?.cancel()
+        browser = nil
+        searchEnd?.cancel()
+        searching = true
+        let end = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.searching = false
+            if self.found.isEmpty { Log.info("browser: no hosts after \(Int(HostSearch.patience)) s") }
+            self.onChange?()
+        }
+        searchEnd = end
+        #if os(macOS)
+        if let fixture {
+            localNetworkDenied = fixture.localNetworkDenied
+            switch fixture.searching {
+            case true?: break
+            case false?: end.perform()
+            case nil: DispatchQueue.main.asyncAfter(deadline: .now() + HostSearch.patience, execute: end)
+            }
+            onChange?()
+            return
+        }
+        #endif
+        DispatchQueue.main.asyncAfter(deadline: .now() + HostSearch.patience, execute: end)
+        onChange?()
+        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: Discovery.serviceType, domain: nil), using: .tcp)
+        browser.browseResultsChangedHandler = { [weak self] results, _ in
+            guard let self else { return }
+            // One entry per Mac however many interfaces it is seen on, and
+            // not the host on this Mac.
+            var seen: Set<String> = [identity.id]
+            let hosts = results.compactMap { result -> DiscoveredHost? in
+                guard case .bonjour(let txt) = result.metadata else { return nil }
+                return DiscoveredHost(txt: txt)
+            }
+            .filter { seen.insert($0.id).inserted }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            if hosts != found {
+                Log.info("browser: \(hosts.isEmpty ? "no hosts" : hosts.map { "\($0.name) at \($0.address)" }.joined(separator: ", ")) on this network")
+            }
+            found = hosts
+            onChange?()
+        }
+        browser.stateUpdateHandler = { [weak self] state in
+            Log.info("browser: \(state)")
+            guard let self else { return }
+            // The answer to "may this app use the local network?" is no.
+            let denied: Bool
+            switch state {
+            case .waiting(let error), .failed(let error):
+                denied = error == .dns(DNSServiceErrorType(kDNSServiceErr_PolicyDenied))
+            default:
+                denied = false
+            }
+            if denied != self.localNetworkDenied {
+                self.localNetworkDenied = denied
+                self.onChange?()
+            }
+        }
+        browser.start(queue: .main)
+        self.browser = browser
+    }
+
+    public var pairedIDs: Set<String> { Set(store.all().map(\.id)) }
+
+    /// What this Mac proves itself with to the host at `address`: their
+    /// pairing key, else the Scripts/deploy.sh secret. Nil means pair first.
+    public func key(for address: String) -> FerrySecurity.PreSharedKey? {
+        if let id = hostID(for: address), let device = store.device(id: id) {
+            return FerrySecurity.PreSharedKey(identity: identity.id, secret: device.key)
+        }
+        if let secret = try? FerrySecurity.loadSecret() { return .legacy(secret) }
+        return nil
+    }
+
+    /// Which Mac answers at `address`, so a typed address finds its pairing too.
+    public func remember(address: String, id: String) {
+        let address = Discovery.normalized(address)
+        guard !address.isEmpty else { return }
+        var map = stored
+        map[address] = id
+        UserDefaults.standard.set(map, forKey: "hostIDs")
+    }
+
+    /// `address` just worked: next time it is tried first.
+    public func used(address: String) {
+        let address = Discovery.normalized(address)
+        var order = UserDefaults.standard.stringArray(forKey: "hostAddressOrder") ?? []
+        order.removeAll { $0 == address }
+        order.insert(address, at: 0)
+        UserDefaults.standard.set(Array(order.prefix(64)), forKey: "hostAddressOrder")
+    }
+
+    /// Forget a Mac: its key and every address learnt for it.
+    public func forget(id: String) {
+        try? store.remove(id: id)
+        UserDefaults.standard.set(stored.filter { $0.value != id }, forKey: "hostIDs")
+    }
+
+    /// What is kept between runs: which Mac answered at which address.
+    private var stored: [String: String] {
+        UserDefaults.standard.dictionary(forKey: "hostIDs") as? [String: String] ?? [:]
+    }
+
+    private var remembered: [String: String] {
+        #if os(macOS)
+        if let fixture {
+            return stored.merging(fixture.known.map { (Discovery.normalized($0.key), $0.value) }) { $1 }
+        }
+        #endif
+        return stored
+    }
+
+    /// As the host advertises itself now, else as learnt earlier.
+    public func hostID(for address: String) -> String? {
+        let address = Discovery.normalized(address)
+        return (found + reachable).first { Discovery.normalized($0.address) == address }?.id ?? remembered[address]
+    }
+}
+
+public extension PairingClient {
+    /// What went wrong, in plain words for the window list.
+    static func explain(_ error: Error, host: String) -> String {
+        switch error {
+        case PairingError.refused:
+            return L("\(host) 上点了拒绝，没有配对。", "Pairing was declined on \(host).")
+        case PairingError.timedOut:
+            return L("\(Int(PairingClient.timeout)) 秒内没有在 \(host) 上确认，配对已取消。", "Pairing canceled: nobody confirmed on \(host) within \(Int(PairingClient.timeout)) seconds.")
+        case PairingError.interrupted:
+            return L("配对中途断开了，请再试一次。", "The connection dropped during pairing. Try again.")
+        case PairingError.commitmentMismatch, PairingError.confirmationMismatch:
+            return L("两台 Mac 算出的密钥不一致，没有配对。请再试一次。", "The two Macs worked out different keys, so they weren't paired. Try again.")
+        case NWError.dns:
+            return L("找不到 \(host)，请检查主机名。", "Can't find \(host). Check the host name.")
+        case NWError.posix(let code) where code == .ECONNREFUSED:
+            return L("\(host) 上没有在等配对：Ferry Host 没有运行，或者版本太旧。", "\(host) isn't waiting to pair: Ferry Host isn't running there, or it's too old.")
+        case NWError.posix(let code) where [.ETIMEDOUT, .EHOSTUNREACH, .ENETUNREACH, .EHOSTDOWN].contains(code):
+            return L("连不上 \(host)，请确认两台 Mac 在同一个网络。", "Can't reach \(host). Check that both Macs are on the same network.")
+        default:
+            return L("没有配对成功：\(error.localizedDescription)", "Pairing failed: \(error.localizedDescription)")
+        }
+    }
+}

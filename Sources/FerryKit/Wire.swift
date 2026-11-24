@@ -1,0 +1,368 @@
+import CryptoKit
+import Foundation
+import Network
+
+public enum Ferry {
+    /// 4 added what a touch screen needs: `place`, `scroll`, `magnify`,
+    /// `tap`, `text`, `requestPreviews`, and a frame for `pull`. 5 added the
+    /// microphone: `microphone` from the host, and sound from the client.
+    public static let protocolVersion = 5
+    /// The oldest client a host still serves. Nothing a version 3 client
+    /// sends or expects has changed.
+    public static let oldestClientVersion = 3
+    /// The first version that understands `HostMessage.microphone`.
+    public static let microphoneVersion = 5
+    public static let defaultPort: UInt16 = 7420
+}
+
+/// What a frame on the wire carries. Every frame is
+/// `[u32 big-endian payload length][u8 kind][payload]`.
+public enum FrameKind: UInt8 {
+    /// JSON: `ClientMessage` toward the host, `HostMessage` toward the client.
+    case control = 1
+    /// `VideoFrameHeader` followed by one encoded picture.
+    case video = 2
+    /// `VideoFormat`: codec parameter sets, sent before the first picture and
+    /// whenever they change.
+    case videoFormat = 3
+    /// `AudioFrameHeader` followed by the samples of one piece of sound: the
+    /// remote apps' sound toward the client, the client's microphone toward
+    /// the host.
+    case audio = 4
+}
+
+public enum WireError: Error {
+    case badSecret
+    case oversizedFrame(Int)
+    case unknownKind(UInt8)
+}
+
+public enum FerrySecurity {
+    public static func loadSecret() throws -> Data {
+        let text = try String(contentsOf: FerryPaths.secret, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= 32, let data = text.data(using: .utf8) else { throw WireError.badSecret }
+        return data
+    }
+
+    /// A secret and the identity the client names it by.
+    public struct PreSharedKey: Equatable {
+        public var identity: String
+        public var secret: Data
+
+        public init(identity: String, secret: Data) {
+            self.identity = identity
+            self.secret = secret
+        }
+
+        /// The secret Scripts/deploy.sh puts on both Macs.
+        public static func legacy(_ secret: Data) -> PreSharedKey {
+            PreSharedKey(identity: "ferry", secret: secret)
+        }
+
+        public var isLegacy: Bool { identity == "ferry" }
+    }
+
+    /// TCP + TLS 1.2 with a pre-shared key: only a peer holding the same
+    /// secret completes the handshake, and everything after it is encrypted.
+    public static func parameters(secret: Data) -> NWParameters {
+        parameters(keys: [.legacy(secret)])
+    }
+
+    /// A listener given several keys accepts a client holding any one of
+    /// them, picked by the identity the client names; a client gives one.
+    public static func parameters(keys: [PreSharedKey]) -> NWParameters {
+        let tls = NWProtocolTLS.Options()
+        for psk in keys {
+            let derived = HMAC<SHA256>.authenticationCode(
+                for: Data("ferry-psk-v1".utf8), using: SymmetricKey(data: psk.secret))
+            let key = Data(derived).withUnsafeBytes { DispatchData(bytes: $0) }
+            let identity = Data(psk.identity.utf8).withUnsafeBytes { DispatchData(bytes: $0) }
+            sec_protocol_options_add_pre_shared_key(
+                tls.securityProtocolOptions, key as __DispatchData, identity as __DispatchData)
+        }
+        sec_protocol_options_append_tls_ciphersuite(
+            tls.securityProtocolOptions,
+            tls_ciphersuite_t(rawValue: UInt16(TLS_PSK_WITH_AES_128_GCM_SHA256))!)
+
+        let parameters = NWParameters(tls: tls, tcp: tcpOptions())
+        parameters.serviceClass = .interactiveVideo
+        parameters.allowLocalEndpointReuse = true
+        return parameters
+    }
+
+    /// For every connection between two Macs. With keepalive, the other Mac
+    /// going away without closing (asleep, off the network, its app gone) is
+    /// noticed within seconds instead of never.
+    static func tcpOptions() -> NWProtocolTCP.Options {
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 5
+        tcp.keepaliveInterval = 2
+        tcp.keepaliveCount = 3
+        return tcp
+    }
+}
+
+/// A framed, ordered message stream over one `NWConnection`.
+public final class FerryConnection {
+    public let nw: NWConnection
+    private let queue: DispatchQueue
+    private let lock = NSLock()
+    private var queuedBytes = 0
+    private var closed = false
+
+    /// Called on the connection queue.
+    public var onReady: (() -> Void)?
+    public var onFrame: ((FrameKind, Data) -> Void)?
+    /// Called once, when the connection fails or is cancelled.
+    public var onClosed: ((Error?) -> Void)?
+
+    public static let maxFrame = 64 << 20
+    /// Lower it on a connection that has not proven who it is.
+    public var frameLimit = FerryConnection.maxFrame
+
+    public init(_ nw: NWConnection, queue: DispatchQueue) {
+        self.nw = nw
+        self.queue = queue
+    }
+
+    /// Bytes handed to the network stack that it has not yet sent. The video
+    /// path watches this to avoid queueing pictures faster than the link drains.
+    public var pendingBytes: Int {
+        lock.lock(); defer { lock.unlock() }
+        return queuedBytes
+    }
+
+    public func start() {
+        nw.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                self.onReady?()
+                self.receiveHeader()
+            case .failed(let error):
+                self.finish(error)
+            case .waiting(let error):
+                // A refused or unreachable peer parks here forever; treat as fatal.
+                self.finish(error)
+            case .cancelled:
+                self.finish(nil)
+            default:
+                break
+            }
+        }
+        nw.start(queue: queue)
+    }
+
+    public func cancel() {
+        nw.cancel()
+    }
+
+    /// Closes once what was sent so far has gone out: for a last word before
+    /// hanging up, which `cancel` right after `send` can cut off.
+    public func cancelAfterSending() {
+        // Holds the connection itself: whoever asked may let go of this
+        // object at once, and the close must still happen.
+        let nw = self.nw
+        nw.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+            nw.cancel()
+        })
+    }
+
+    private func finish(_ error: Error?) {
+        lock.lock()
+        let already = closed
+        closed = true
+        lock.unlock()
+        guard !already else { return }
+        nw.cancel()
+        onClosed?(error)
+    }
+
+    public func send(_ kind: FrameKind, _ payload: Data) {
+        var frame = Data(capacity: payload.count + 5)
+        var length = UInt32(payload.count).bigEndian
+        withUnsafeBytes(of: &length) { frame.append(contentsOf: $0) }
+        frame.append(kind.rawValue)
+        frame.append(payload)
+        let count = frame.count
+        lock.lock(); queuedBytes += count; lock.unlock()
+        nw.send(content: frame, completion: .contentProcessed { [weak self] _ in
+            guard let self else { return }
+            self.lock.lock(); self.queuedBytes -= count; self.lock.unlock()
+        })
+    }
+
+    public func send<M: Encodable>(_ message: M) {
+        do {
+            send(.control, try JSONEncoder().encode(message))
+        } catch {
+            Log.error("encode failed: \(error)")
+        }
+    }
+
+    private func receiveHeader() {
+        nw.receive(minimumIncompleteLength: 5, maximumLength: 5) { [weak self] data, _, _, error in
+            guard let self else { return }
+            guard let data, data.count == 5 else { return self.finish(error) }
+            let length = data.withUnsafeBytes { Int(UInt32(bigEndian: $0.loadUnaligned(as: UInt32.self))) }
+            guard let kind = FrameKind(rawValue: data[data.startIndex + 4]) else {
+                return self.finish(WireError.unknownKind(data[data.startIndex + 4]))
+            }
+            guard length <= self.frameLimit else { return self.finish(WireError.oversizedFrame(length)) }
+            if length == 0 {
+                self.onFrame?(kind, Data())
+                self.receiveHeader()
+            } else {
+                self.receiveBody(kind, length)
+            }
+        }
+    }
+
+    private func receiveBody(_ kind: FrameKind, _ length: Int) {
+        nw.receive(minimumIncompleteLength: length, maximumLength: length) { [weak self] data, _, _, error in
+            guard let self else { return }
+            guard let data, data.count == length else { return self.finish(error) }
+            self.onFrame?(kind, data)
+            self.receiveHeader()
+        }
+    }
+}
+
+// MARK: - Binary helpers
+
+struct ByteWriter {
+    var data = Data()
+    mutating func u8(_ v: UInt8) { data.append(v) }
+    mutating func u16(_ v: UInt16) { var b = v.bigEndian; withUnsafeBytes(of: &b) { data.append(contentsOf: $0) } }
+    mutating func u32(_ v: UInt32) { var b = v.bigEndian; withUnsafeBytes(of: &b) { data.append(contentsOf: $0) } }
+    mutating func u64(_ v: UInt64) { var b = v.bigEndian; withUnsafeBytes(of: &b) { data.append(contentsOf: $0) } }
+    mutating func bytes(_ d: Data) { data.append(d) }
+}
+
+struct ByteReader {
+    let data: Data
+    var offset: Int
+    init(_ data: Data) { self.data = data; self.offset = data.startIndex }
+    var remaining: Int { data.endIndex - offset }
+    mutating func u8() -> UInt8? {
+        guard remaining >= 1 else { return nil }
+        defer { offset += 1 }
+        return data[offset]
+    }
+    mutating func u16() -> UInt16? {
+        guard remaining >= 2 else { return nil }
+        defer { offset += 2 }
+        return data.withUnsafeBytes { UInt16(bigEndian: $0.loadUnaligned(fromByteOffset: offset - data.startIndex, as: UInt16.self)) }
+    }
+    mutating func u32() -> UInt32? {
+        guard remaining >= 4 else { return nil }
+        defer { offset += 4 }
+        return data.withUnsafeBytes { UInt32(bigEndian: $0.loadUnaligned(fromByteOffset: offset - data.startIndex, as: UInt32.self)) }
+    }
+    mutating func u64() -> UInt64? {
+        guard remaining >= 8 else { return nil }
+        defer { offset += 8 }
+        return data.withUnsafeBytes { UInt64(bigEndian: $0.loadUnaligned(fromByteOffset: offset - data.startIndex, as: UInt64.self)) }
+    }
+    mutating func bytes(_ count: Int) -> Data? {
+        guard count >= 0, remaining >= count else { return nil }
+        defer { offset += count }
+        return data.subdata(in: offset..<(offset + count))
+    }
+    mutating func rest() -> Data {
+        defer { offset = data.endIndex }
+        return data.subdata(in: offset..<data.endIndex)
+    }
+}
+
+/// Precedes every encoded picture.
+public struct VideoFrameHeader: Equatable {
+    public var seq: UInt32
+    public var keyframe: Bool
+    /// Host `uptime()` when the picture was captured, in nanoseconds.
+    public var captureTime: UInt64
+    /// Host `uptime()` when the encoder finished, in nanoseconds.
+    public var encodeTime: UInt64
+    /// Where the picture's top-left corner sits on the stage, in stage pixels.
+    /// The picture covers only the part of the stage around the windows.
+    public var originX: UInt16
+    public var originY: UInt16
+
+    public static let size = 25
+
+    public init(seq: UInt32, keyframe: Bool, captureTime: UInt64, encodeTime: UInt64,
+                originX: UInt16, originY: UInt16) {
+        self.seq = seq
+        self.keyframe = keyframe
+        self.captureTime = captureTime
+        self.encodeTime = encodeTime
+        self.originX = originX
+        self.originY = originY
+    }
+
+    public func encoded(with picture: Data) -> Data {
+        var w = ByteWriter()
+        w.data.reserveCapacity(Self.size + picture.count)
+        w.u32(seq)
+        w.u8(keyframe ? 1 : 0)
+        w.u64(captureTime)
+        w.u64(encodeTime)
+        w.u16(originX)
+        w.u16(originY)
+        w.bytes(picture)
+        return w.data
+    }
+
+    public static func decode(_ data: Data) -> (VideoFrameHeader, Data)? {
+        var r = ByteReader(data)
+        guard let seq = r.u32(), let flags = r.u8(), let capture = r.u64(), let encode = r.u64(),
+              let originX = r.u16(), let originY = r.u16() else { return nil }
+        return (VideoFrameHeader(seq: seq, keyframe: flags & 1 != 0, captureTime: capture, encodeTime: encode,
+                                 originX: originX, originY: originY), r.rest())
+    }
+}
+
+/// Codec setup the decoder needs before it can read pictures.
+public struct VideoFormat: Equatable {
+    public enum Codec: UInt8 { case h264 = 0, hevc = 1 }
+    public var codec: Codec
+    public var width: UInt16
+    public var height: UInt16
+    /// HEVC: VPS, SPS, PPS. H.264: SPS, PPS.
+    public var parameterSets: [Data]
+
+    public init(codec: Codec, width: UInt16, height: UInt16, parameterSets: [Data]) {
+        self.codec = codec
+        self.width = width
+        self.height = height
+        self.parameterSets = parameterSets
+    }
+
+    public func encoded() -> Data {
+        var w = ByteWriter()
+        w.u8(codec.rawValue)
+        w.u16(width)
+        w.u16(height)
+        w.u8(UInt8(parameterSets.count))
+        for set in parameterSets {
+            w.u16(UInt16(set.count))
+            w.bytes(set)
+        }
+        return w.data
+    }
+
+    public static func decode(_ data: Data) -> VideoFormat? {
+        var r = ByteReader(data)
+        guard let rawCodec = r.u8(), let codec = Codec(rawValue: rawCodec),
+              let width = r.u16(), let height = r.u16(), let count = r.u8() else { return nil }
+        var sets: [Data] = []
+        for _ in 0..<count {
+            guard let length = r.u16(), let set = r.bytes(Int(length)) else { return nil }
+            sets.append(set)
+        }
+        return VideoFormat(codec: codec, width: width, height: height, parameterSets: sets)
+    }
+}

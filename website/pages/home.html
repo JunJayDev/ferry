@@ -1,0 +1,270 @@
+<section class="hero wrap">
+  <h1>{{phrases:hero.title}}</h1>
+  <div class="hero-side">
+    <p class="lead">{{hero.lead}}</p>
+    <p class="actions">
+      <a class="button" href="#get">{{hero.cta}}</a>
+      <a class="button quiet" href="#how">{{hero.cta2}}</a>
+    </p>
+    <p class="fine">{{hero.meta}}</p>
+  </div>
+</section>
+
+<section class="crossing" aria-label="{{scene.label}}">
+  <div class="strait" id="strait">
+    <div class="shore far">
+      <p class="place"><b>{{scene.far}}</b> <span>{{scene.farNote}}</span></p>
+      <div class="display">
+        <div class="desk">
+          <span class="thumb t-terminal" data-win="terminal"></span>
+          <span class="thumb t-notes" data-win="notes"></span>
+          <span class="thumb t-calc" data-win="calc"></span>
+        </div>
+        <span class="route" aria-hidden="true"></span>
+        <i class="sea-name" aria-hidden="true">{{scene.water}}</i>
+      </div>
+    </div>
+
+    <ul class="legend">
+      <li><i class="key key-row"></i>{{scene.legend1}}</li>
+      <li><i class="key key-bar"></i>{{scene.legend2}}</li>
+      <li><i class="key key-red"></i>{{scene.legend3}}</li>
+    </ul>
+
+    <div class="shore near">
+      <p class="place"><b>{{scene.near}}</b> <span>{{scene.nearNote}}</span></p>
+      <div class="display">
+        <div class="menubar" id="menubar" data-idle="Ferry,{{scene.idleMenus}}" aria-hidden="true"><b>Ferry</b><span>{{scene.idleMenus}}</span></div>
+        <div class="desk" id="near-desk">
+          <div class="picker">
+            <p class="picker-title"><img src="{{@root}}static/icon.svg" width="16" height="16" alt="">{{scene.pickerTitle}}</p>
+            <ul>
+              <li><button type="button" class="row" data-win="terminal"><i class="chip c-terminal"></i><span>{{scene.terminal}}</span><em>{{scene.sendBack}}</em></button></li>
+              <li><button type="button" class="row" data-win="notes"><i class="chip c-notes"></i><span>{{scene.notes}}</span><em>{{scene.sendBack}}</em></button></li>
+              <li><button type="button" class="row" data-win="calc"><i class="chip c-calc"></i><span>{{scene.calc}}</span><em>{{scene.sendBack}}</em></button></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="fleet" id="fleet">
+      <div class="win w-terminal" data-win="terminal" data-menus="{{scene.terminal}},{{scene.terminalMenus}}" hidden>
+        <div class="bar"><button type="button" class="light red" aria-label="{{scene.sendBack}}"></button><i class="light yellow"></i><i class="light green"></i><span class="title">mini — zsh</span></div>
+        <div class="body" lang="en">
+          <p><b>mini ~ %</b> swift build -c release</p>
+          <p>Building for production...</p>
+          <p>[412/412] Linking App</p>
+          <p>Build complete! (38.2s)</p>
+          <p><b>mini ~ %</b> <i class="caret"></i></p>
+        </div>
+        <button type="button" class="handle">{{scene.sendBack}}</button>
+      </div>
+
+      <div class="win w-notes" data-win="notes" data-menus="{{scene.notes}},{{scene.notesMenus}}" hidden>
+        <div class="bar"><button type="button" class="light red" aria-label="{{scene.sendBack}}"></button><i class="light yellow"></i><i class="light green"></i><span class="title">{{scene.notes}}</span></div>
+        <div class="body">
+          <p class="note-title">{{scene.noteTitle}}</p>
+          <p>{{scene.note1}}</p>
+          <p>{{scene.note2}}</p>
+          <p>{{scene.note3}}</p>
+        </div>
+        <button type="button" class="handle">{{scene.sendBack}}</button>
+      </div>
+
+      <div class="win w-calc" data-win="calc" data-menus="{{scene.calc}},{{scene.calcMenus}}" hidden>
+        <div class="bar"><button type="button" class="light red" aria-label="{{scene.sendBack}}"></button><i class="light yellow"></i><i class="light green"></i></div>
+        <div class="body" aria-hidden="true">
+          <p class="readout">1,024</p>
+          <div class="keys">
+            <i class="fn">AC</i><i class="fn">±</i><i class="fn">%</i><i class="op">÷</i>
+            <i>7</i><i>8</i><i>9</i><i class="op">×</i>
+            <i>4</i><i>5</i><i>6</i><i class="op">−</i>
+            <i>1</i><i>2</i><i>3</i><i class="op">+</i>
+            <i class="wide">0</i><i>.</i><i class="op">=</i>
+          </div>
+        </div>
+        <button type="button" class="handle">{{scene.sendBack}}</button>
+      </div>
+    </div>
+  </div>
+  <p class="caption wrap">{{scene.caption}}</p>
+</section>
+
+<section class="block wrap" id="different">
+  <h2>{{diff.title}}</h2>
+  <div class="three">
+    <div>
+      <h3>{{diff.1.h}}</h3>
+      <p>{{diff.1.p}}</p>
+    </div>
+    <div>
+      <h3>{{diff.2.h}}</h3>
+      <p>{{diff.2.p}}</p>
+    </div>
+    <div>
+      <h3>{{diff.3.h}}</h3>
+      <p>{{diff.3.p}}</p>
+    </div>
+  </div>
+</section>
+
+<section class="block wrap" id="details">
+  <h2>{{feat.title}}</h2>
+  <dl class="sheet">
+    <div><dt>{{feat.sharp.h}}</dt><dd>{{feat.sharp.p}}</dd></div>
+    <div><dt>{{feat.shape.h}}</dt><dd>{{feat.shape.p}}</dd></div>
+    <div><dt>{{feat.move.h}}</dt><dd>{{feat.move.p}}</dd></div>
+    <div><dt>{{feat.keys.h}}</dt><dd>{{feat.keys.p}}</dd></div>
+    <div><dt>{{feat.trackpad.h}}</dt><dd>{{feat.trackpad.p}}</dd></div>
+    <div><dt>{{feat.clipboard.h}}</dt><dd>{{feat.clipboard.p}}</dd></div>
+    <div><dt>{{feat.sound.h}}</dt><dd>{{feat.sound.p}}</dd></div>
+    <div><dt>{{feat.mic.h}}</dt><dd>{{feat.mic.p}}</dd></div>
+    <div><dt>{{feat.back.h}}</dt><dd>{{feat.back.p}}</dd></div>
+  </dl>
+</section>
+
+<section class="block wrap ios" id="ios">
+  <div class="ios-text">
+    <h2>{{ios.title}}</h2>
+    <p class="lead">{{ios.lead}}</p>
+    <table class="gestures">
+      <caption>{{ios.rule}}</caption>
+      <tbody>
+        <tr><th scope="row">{{ios.g1.a}}</th><td>{{ios.g1.b}}</td></tr>
+        <tr><th scope="row">{{ios.g2.a}}</th><td>{{ios.g2.b}}</td></tr>
+        <tr><th scope="row">{{ios.g3.a}}</th><td>{{ios.g3.b}}</td></tr>
+        <tr><th scope="row">{{ios.g4.a}}</th><td>{{ios.g4.b}}</td></tr>
+        <tr><th scope="row">{{ios.g5.a}}</th><td>{{ios.g5.b}}</td></tr>
+      </tbody>
+    </table>
+    <ul class="plain">
+      <li>{{ios.b1}}</li>
+      <li>{{ios.b2}}</li>
+      <li>{{ios.b3}}</li>
+      <li>{{ios.b4}}</li>
+      <li>{{ios.b5}}</li>
+    </ul>
+    <!--if app_store--><p><a class="button" href="{{@app_store}}">{{ios.store}}</a></p><!--else--><p class="fine">{{ios.soon}}</p><!--end-->
+  </div>
+  <div class="phone" role="img" aria-label="{{ios.phone}}">
+    <div class="phone-screen">
+      <p class="phone-status">9:41</p>
+      <div class="phone-win">
+        <div class="bar"><i class="light red"></i><i class="light yellow"></i><i class="light green"></i><span class="title">{{scene.notes}}</span></div>
+        <div class="body">
+          <p class="note-title">{{scene.noteTitle}}</p>
+          <p>{{scene.note1}}</p>
+          <p>{{scene.note2}}</p>
+          <p>{{scene.note3}}<i class="caret"></i></p>
+        </div>
+      </div>
+      <div class="phone-keys">
+        <p class="extra"><i>esc</i><i>tab</i><i>⌃</i><i>⌥</i><i>⌘</i><i>⇧</i><i>←</i><i>→</i></p>
+        <p><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></p>
+        <p><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></p>
+        <p class="shift"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></p>
+        <p class="space"><i></i><i></i><i></i></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block wrap" id="connecting">
+  <h2>{{link.title}}</h2>
+  <div class="two">
+    <div>
+      <div class="pairing" aria-hidden="true">
+        <p><span>{{pair.this}}</span><b>482 913</b></p>
+        <p><span>{{pair.other}}</span><b>482 913</b><em>{{pair.allow}}</em></p>
+      </div>
+      <h3>{{pair.h}}</h3>
+      <p>{{pair.p}}</p>
+    </div>
+    <div>
+      <div class="routes" aria-hidden="true">
+        <p><span>{{away.home}}</span><i class="route"></i><b>{{away.homeBy}}</b></p>
+        <p><span>{{away.out}}</span><i class="route"></i><b>{{away.outBy}}</b></p>
+      </div>
+      <h3>{{away.h}}</h3>
+      <p>{{away.p}}</p>
+    </div>
+  </div>
+</section>
+
+<section class="block wrap" id="how">
+  <h2>{{how.title}}</h2>
+  <p class="lead">{{how.p1}}</p>
+  <div class="lanes">
+    <div class="lane">
+      <p class="lane-way"><span>{{scene.far}}</span><i class="route"></i><span>{{scene.near}}</span></p>
+      <h3>{{how.in.h}}</h3>
+      <ul class="plain">
+        <li>{{how.in.1}}</li>
+        <li>{{how.in.2}}</li>
+        <li>{{how.in.3}}</li>
+        <li>{{how.in.4}}</li>
+      </ul>
+    </div>
+    <div class="lane">
+      <p class="lane-way"><span>{{scene.near}}</span><i class="route"></i><span>{{scene.far}}</span></p>
+      <h3>{{how.out.h}}</h3>
+      <ul class="plain">
+        <li>{{how.out.1}}</li>
+        <li>{{how.out.2}}</li>
+        <li>{{how.out.3}}</li>
+        <li>{{how.out.4}}</li>
+      </ul>
+    </div>
+  </div>
+  <p class="after-lanes">{{how.both}} {{how.p2}}</p>
+</section>
+
+<section class="block wrap" id="get">
+  <h2>{{get.title}}</h2>
+  <ol class="steps">
+    <li>
+      <h3>{{get.s1.h}}</h3>
+      <p>{{get.s1.p}}</p>
+    </li>
+    <li>
+      <h3>{{get.s2.h}}</h3>
+      <p>{{get.s2.p}}</p>
+    </li>
+    <li>
+      <h3>{{get.s3.h}}</h3>
+      <p>{{get.s3.p}}</p>
+    </li>
+  </ol>
+  <div class="downloads">
+    <div class="app">
+      <img src="{{@root}}static/icon-host.svg" width="64" height="64" alt="">
+      <div>
+        <h3>Ferry Host</h3>
+        <p>{{get.host.p}}</p>
+      </div>
+      <!--if host_download--><a class="button" href="{{@host_download}}">{{get.download}}</a><!--else--><span class="soon">{{get.soon}}</span><!--end-->
+    </div>
+    <div class="app">
+      <img src="{{@root}}static/icon.svg" width="64" height="64" alt="">
+      <div>
+        <h3>Ferry</h3>
+        <p>{{get.ferry.p}}</p>
+      </div>
+      <!--if ferry_download--><a class="button" href="{{@ferry_download}}">{{get.download}}</a><!--else--><span class="soon">{{get.soon}}</span><!--end-->
+    </div>
+  </div>
+  <p class="fine">{{get.req}}</p>
+  <p class="fine">{{get.open}}<!--if github--> <a href="{{@github}}">{{get.source}}</a><!--end--></p>
+</section>
+
+<section class="block wrap" id="limits">
+  <h2>{{lim.title}}</h2>
+  <ul class="plain limits">
+    <li>{{lim.1}}</li>
+    <li>{{lim.2}}</li>
+    <li>{{lim.3}}</li>
+    <li>{{lim.4}}</li>
+    <li>{{lim.5}}</li>
+  </ul>
+</section>

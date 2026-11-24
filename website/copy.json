@@ -1,0 +1,932 @@
+{
+  "meta.title": {
+    "where": "Browser tab title and link previews.",
+    "en": "Ferry: use a window from another Mac as if it were on this Mac",
+    "zh": "Ferry：另一台 Mac 上的窗口，像本机窗口一样用"
+  },
+  "meta.desc": {
+    "where": "Search result and link preview description. One or two sentences.",
+    "en": "Ferry brings a single window from another Mac to this Mac at native Retina sharpness, controlled with this Mac's pointer, trackpad, and keyboard. Also for iPhone and iPad.",
+    "zh": "Ferry 把另一台 Mac 上的单个窗口拿到这台 Mac 上，保持 Retina 原生清晰度，由这台 Mac 自己的指针、触控板和键盘操作。同时支持 iPhone 和 iPad。"
+  },
+  "nav.skip": {
+    "where": "Hidden link for keyboard users, first thing on the page.",
+    "en": "Skip to content",
+    "zh": "跳到正文"
+  },
+  "nav.label": {
+    "where": "Screen reader name of the navigation at the top. Not visible.",
+    "en": "Sections",
+    "zh": "章节"
+  },
+  "nav.features": {
+    "where": "Navigation link at the top, to the list of details.",
+    "en": "Details",
+    "zh": "细节"
+  },
+  "nav.ios": {
+    "where": "Navigation link at the top, to the iPhone and iPad section.",
+    "en": "iPhone and iPad",
+    "zh": "iPhone 和 iPad"
+  },
+  "nav.how": {
+    "where": "Navigation link at the top, to the section on how it works.",
+    "en": "How it works",
+    "zh": "工作原理"
+  },
+  "nav.get": {
+    "where": "Navigation link at the top, to the setup steps and downloads.",
+    "en": "Get started",
+    "zh": "开始使用"
+  },
+  "hero.title": {
+    "where": "The page's headline, very large.",
+    "en": "Use a window from another Mac as if it were on this Mac",
+    "zh": "另一台 Mac 上的窗口，像本机窗口一样用"
+  },
+  "hero.lead": {
+    "where": "Paragraph next to the headline.",
+    "en": "Ferry brings a single window from another Mac to this Mac at native Retina sharpness. The pointer is never streamed: it is this Mac's own pointer, with its native speed and feel.",
+    "zh": "Ferry 把另一台 Mac 上的单个窗口拿到这台 Mac 上，保持 Retina 原生清晰度。指针不在传来的画面里：它就是这台 Mac 自己的指针，速度和手感都不变。"
+  },
+  "hero.cta": {
+    "where": "Main button under the headline. Scrolls to the setup steps and downloads.",
+    "en": "Get started",
+    "zh": "开始使用"
+  },
+  "hero.cta2": {
+    "where": "Second, quieter button under the headline. Scrolls to the section on how it works.",
+    "en": "How it works",
+    "zh": "工作原理"
+  },
+  "hero.meta": {
+    "where": "Small line under the buttons: that the Mac apps cost nothing and their source is public, and what they need.",
+    "en": "Free and open source for Mac. Requires macOS 15 or later and Apple silicon.",
+    "zh": "Mac 版免费开源。需要 macOS 15 或更新版本和 Apple 芯片。"
+  },
+  "scene.label": {
+    "where": "Screen reader name of the demo under the headline. Not visible.",
+    "en": "Demo: bring a window over from the other Mac",
+    "zh": "演示：把另一台 Mac 的窗口拿过来"
+  },
+  "scene.far": {
+    "where": "Demo: label of the small screen on the left, the Mac that owns the windows. Also used as a direction label in “How it works”.",
+    "en": "The other Mac",
+    "zh": "另一台 Mac"
+  },
+  "scene.farNote": {
+    "where": "Demo: after the label of the other Mac, which app runs there.",
+    "en": "runs Ferry Host",
+    "zh": "运行 Ferry Host"
+  },
+  "scene.near": {
+    "where": "Demo: label of the large screen on the right, the Mac the visitor sits at. Also used as a direction label in “How it works”.",
+    "en": "This Mac",
+    "zh": "这台 Mac"
+  },
+  "scene.nearNote": {
+    "where": "Demo: after the label of this Mac, which app runs here.",
+    "en": "runs Ferry",
+    "zh": "运行 Ferry"
+  },
+  "scene.water": {
+    "where": "Demo: name of the water between the two Macs, set like a sea's name on a chart. Two or three words.",
+    "en": "encrypted link",
+    "zh": "加密连接"
+  },
+  "scene.pickerTitle": {
+    "where": "Demo: title of Ferry's window list on this Mac.",
+    "en": "Windows on the other Mac",
+    "zh": "另一台 Mac 的窗口"
+  },
+  "scene.sendBack": {
+    "where": "Demo: button that returns a window to the other Mac. The app's own word for it.",
+    "en": "Send back",
+    "zh": "送回"
+  },
+  "scene.legend1": {
+    "where": "Demo: first line of the legend, beside a tiny list row.",
+    "en": "Click a window in the list to bring it over",
+    "zh": "点击列表中的窗口，把它拿过来"
+  },
+  "scene.legend2": {
+    "where": "Demo: second line of the legend, beside a tiny title bar.",
+    "en": "Drag its title bar to move it",
+    "zh": "拖动标题栏来移动窗口"
+  },
+  "scene.legend3": {
+    "where": "Demo: third line of the legend, beside a red dot.",
+    "en": "Click the red button to send it back",
+    "zh": "点击红色按钮，把它送回去"
+  },
+  "scene.caption": {
+    "where": "Sentence under the demo.",
+    "en": "The pointer in this demo is your own. In Ferry, it is too.",
+    "zh": "这个演示里的指针是你自己的。在 Ferry 里也一样。"
+  },
+  "scene.terminal": {
+    "where": "Demo: name of a made-up terminal app, in the window list and the menu bar.",
+    "en": "Terminal",
+    "zh": "终端"
+  },
+  "scene.terminalMenus": {
+    "where": "Demo: the terminal app's menus in this Mac's menu bar, after its name. Comma separated.",
+    "en": "Shell,Edit,View,Window,Help",
+    "zh": "Shell,编辑,显示,窗口,帮助"
+  },
+  "scene.notes": {
+    "where": "Demo: name of a made-up notes app, in the window list, the menu bar and the phone picture.",
+    "en": "Notes",
+    "zh": "备忘录"
+  },
+  "scene.notesMenus": {
+    "where": "Demo: the notes app's menus in this Mac's menu bar, after its name. Comma separated.",
+    "en": "File,Edit,Format,View,Window,Help",
+    "zh": "文件,编辑,格式,显示,窗口,帮助"
+  },
+  "scene.noteTitle": {
+    "where": "Demo: title of the note in the notes window.",
+    "en": "Saturday",
+    "zh": "周六"
+  },
+  "scene.note1": {
+    "where": "Demo: first line of the note.",
+    "en": "9:40 ferry from pier 3",
+    "zh": "9:40 的轮渡，3 号码头"
+  },
+  "scene.note2": {
+    "where": "Demo: second line of the note.",
+    "en": "Bring the charger",
+    "zh": "带上充电器"
+  },
+  "scene.note3": {
+    "where": "Demo: third line of the note.",
+    "en": "Back on the 17:15",
+    "zh": "回程坐 17:15 那班"
+  },
+  "scene.calc": {
+    "where": "Demo: name of a made-up calculator app, in the window list and the menu bar.",
+    "en": "Calculator",
+    "zh": "计算器"
+  },
+  "scene.calcMenus": {
+    "where": "Demo: the calculator's menus in this Mac's menu bar, after its name. Comma separated.",
+    "en": "File,Edit,View,Window,Help",
+    "zh": "文件,编辑,显示,窗口,帮助"
+  },
+  "scene.idleMenus": {
+    "where": "Demo: Ferry's own menus in this Mac's menu bar while no remote window is here, after the name Ferry. Comma separated.",
+    "en": "Window",
+    "zh": "窗口"
+  },
+  "diff.title": {
+    "where": "Heading of the section that sets Ferry apart from remote desktop.",
+    "en": "How it differs from remote desktop",
+    "zh": "与远程桌面的不同"
+  },
+  "diff.1.h": {
+    "where": "First difference, heading.",
+    "en": "A window, not a screen",
+    "zh": "拿过来的是窗口，不是屏幕"
+  },
+  "diff.1.p": {
+    "where": "First difference, text.",
+    "en": "There is no scaled-down desktop to search through. The single window you choose appears on this Mac alongside your local windows. Everything else stays put.",
+    "zh": "不必在缩小的桌面里翻找。你需要的那个窗口单独出现在这台 Mac 上，与本机窗口排在一起，其余窗口都留在原处。"
+  },
+  "diff.2.h": {
+    "where": "Second difference, heading.",
+    "en": "The pointer is this Mac's own",
+    "zh": "指针是这台 Mac 自己的"
+  },
+  "diff.2.p": {
+    "where": "Second difference, text.",
+    "en": "The video has no second pointer in it, so there is no pointer lag. Only positions, clicks, scrolling, and keys go to the other Mac. Scroll momentum and trackpad gestures arrive intact.",
+    "zh": "画面里没有第二个箭头，也就没有会慢半拍的箭头。传往另一台 Mac 的只有位置、点击、滚动和按键，滚动惯性与触控板手势都原样送达。"
+  },
+  "diff.3.h": {
+    "where": "Third difference, heading.",
+    "en": "Integrated with this Mac",
+    "zh": "融入这台 Mac 的系统"
+  },
+  "diff.3.p": {
+    "where": "Third difference, text.",
+    "en": "The remote app's menus appear in this Mac's menu bar. Minimized windows go into this Mac's Dock. The clipboard and input source stay in sync.",
+    "zh": "远端 App 的菜单显示在这台 Mac 的菜单栏中，最小化的窗口收入这台 Mac 的 Dock，剪贴板和输入法也随之同步。"
+  },
+  "feat.title": {
+    "where": "Heading of the list of details.",
+    "en": "Details",
+    "zh": "细节"
+  },
+  "feat.sharp.h": {
+    "where": "Detail: name. A word or two.",
+    "en": "Sharpness",
+    "zh": "清晰度"
+  },
+  "feat.sharp.p": {
+    "where": "Detail: text.",
+    "en": "Native Retina resolution, at up to 120 Hz when this Mac's display supports it.",
+    "zh": "Retina 原生分辨率。当这台 Mac 的屏幕支持 120 Hz 时，画面也是 120 Hz。"
+  },
+  "feat.shape.h": {
+    "where": "Detail: name. A word or two.",
+    "en": "Window shape",
+    "zh": "窗口形状"
+  },
+  "feat.shape.p": {
+    "where": "Detail: text.",
+    "en": "Each window is masked to its exact outline, including rounded corners. Menus, dialogs, and sheets appear as separate windows.",
+    "zh": "每个窗口都按原本的轮廓裁切，保留圆角。菜单、对话框和表单各自作为独立窗口呈现。"
+  },
+  "feat.move.h": {
+    "where": "Detail: name. A word or two.",
+    "en": "Moving",
+    "zh": "移动和缩放"
+  },
+  "feat.move.p": {
+    "where": "Detail: text.",
+    "en": "Dragging the title bar moves the window directly with this Mac's pointer, without waiting on the other Mac. Resizing and zooming work as usual.",
+    "zh": "拖动标题栏时，窗口紧随这台 Mac 的指针移动，无需等待另一台 Mac 响应。调整大小和缩放也照常运作。"
+  },
+  "feat.keys.h": {
+    "where": "Detail: name. A word or two.",
+    "en": "Keyboard",
+    "zh": "键盘"
+  },
+  "feat.keys.p": {
+    "where": "Detail: text.",
+    "en": "When a remote window is active, all keystrokes go to the remote app, including ⌘Q, ⌘W, and ⌘M. It uses the input source selected on this Mac.",
+    "zh": "远端窗口处于活动状态时，所有按键都会发往远端 App，包括 ⌘Q、⌘W 和 ⌘M。输入法使用这台 Mac 当前选中的输入法。"
+  },
+  "feat.trackpad.h": {
+    "where": "Detail: name. A word or two.",
+    "en": "Trackpad",
+    "zh": "触控板"
+  },
+  "feat.trackpad.p": {
+    "where": "Detail: text.",
+    "en": "Scrolling keeps its momentum. Pinch, rotate, and smart zoom work as expected. The pointer changes shape as requested by the remote app: arrow, I-beam, or resize cursors.",
+    "zh": "滚动保留惯性，捏合、旋转和智能缩放均可正常使用。指针会随远端 App 改变形状：箭头、工字形或调整大小的箭头。"
+  },
+  "feat.clipboard.h": {
+    "where": "Detail: name. A word or two.",
+    "en": "Clipboard",
+    "zh": "剪贴板"
+  },
+  "feat.clipboard.p": {
+    "where": "Detail: text.",
+    "en": "Copy and paste text and images in either direction.",
+    "zh": "文字和图片可在两台 Mac 之间双向拷贝和粘贴。"
+  },
+  "feat.sound.h": {
+    "where": "Detail: name. A word or two.",
+    "en": "Sound",
+    "zh": "声音"
+  },
+  "feat.sound.p": {
+    "where": "Detail: text.",
+    "en": "Apps with windows on this Mac play their audio here.",
+    "zh": "窗口拿过来的 App，声音在这台 Mac 上播放。"
+  },
+  "feat.mic.h": {
+    "where": "Detail: name. A word or two.",
+    "en": "Microphone",
+    "zh": "麦克风"
+  },
+  "feat.mic.p": {
+    "where": "Detail: text. BlackHole is a third-party virtual audio device; keep its name.",
+    "en": "Apps on the other Mac can use this Mac's microphone for dictation, voice chat, or calls. The microphone opens only while a remote app is recording. Requires BlackHole on the other Mac.",
+    "zh": "另一台 Mac 上的 App 可使用这台 Mac 的麦克风进行听写、语音聊天或通话。麦克风仅在另一台 Mac 有 App 录音时开启。另一台 Mac 需安装 BlackHole。"
+  },
+  "feat.back.h": {
+    "where": "Detail: name. A word or two.",
+    "en": "Sending back",
+    "zh": "送回"
+  },
+  "feat.back.p": {
+    "where": "Detail: text.",
+    "en": "Click the red close button to return the window to its original place on the other Mac, still open. Option-click to close it.",
+    "zh": "点击红色按钮，窗口会回到另一台 Mac 上原来的位置并保持打开。按住 ⌥ 再点击则是关闭窗口。"
+  },
+  "ios.title": {
+    "where": "Heading of the iPhone and iPad section.",
+    "en": "On iPhone and iPad",
+    "zh": "在 iPhone 和 iPad 上"
+  },
+  "ios.lead": {
+    "where": "First paragraph of the iPhone and iPad section.",
+    "en": "You do not get a shrunken Mac screen. The other Mac reshapes the window to fit the device's screen, so text stays about as large as on the Mac and nothing needs panning.",
+    "zh": "手机上呈现的不是缩小的 Mac 屏幕。Mac 会按手机屏幕的形状为窗口重新排版，字号与在 Mac 上相近，无需来回平移画面。"
+  },
+  "ios.rule": {
+    "where": "Heading of the table of finger gestures.",
+    "en": "One finger controls the app, two adjust the view",
+    "zh": "单指操作 App，双指调整画面"
+  },
+  "ios.g1.a": {
+    "where": "Gesture table, left column: the gesture.",
+    "en": "Tap",
+    "zh": "单指轻点"
+  },
+  "ios.g1.b": {
+    "where": "Gesture table, right column: what it does.",
+    "en": "Click",
+    "zh": "点击"
+  },
+  "ios.g2.a": {
+    "where": "Gesture table, left column: the gesture.",
+    "en": "Slide one finger",
+    "zh": "单指滑动"
+  },
+  "ios.g2.b": {
+    "where": "Gesture table, right column: what it does.",
+    "en": "Scroll with momentum",
+    "zh": "滚动，松手后保留惯性"
+  },
+  "ios.g3.a": {
+    "where": "Gesture table, left column: the gesture.",
+    "en": "Hold, then lift",
+    "zh": "单指停住后抬起"
+  },
+  "ios.g3.b": {
+    "where": "Gesture table, right column: what it does.",
+    "en": "Right-click",
+    "zh": "右键点击"
+  },
+  "ios.g4.a": {
+    "where": "Gesture table, left column: the gesture.",
+    "en": "Hold, then move",
+    "zh": "单指停住后移动"
+  },
+  "ios.g4.b": {
+    "where": "Gesture table, right column: what it does.",
+    "en": "Drag",
+    "zh": "拖动"
+  },
+  "ios.g5.a": {
+    "where": "Gesture table, left column: the gesture.",
+    "en": "Two-finger pinch",
+    "zh": "双指捏合"
+  },
+  "ios.g5.b": {
+    "where": "Gesture table, right column: what it does.",
+    "en": "Make the window narrower or wider to enlarge text or fit more content",
+    "zh": "收窄或拉宽窗口，让文字变大，或在一屏内显示更多内容"
+  },
+  "ios.b1": {
+    "where": "iPhone and iPad section, list of further points.",
+    "en": "Taps landing slightly next to a small button still register on the button.",
+    "zh": "手指落在小按钮旁一点，也会算作点中该按钮。"
+  },
+  "ios.b2": {
+    "where": "iPhone and iPad section, list of further points.",
+    "en": "The keyboard sends typed text directly regardless of input method, and adds a row of Mac keys: esc, tab, ⌃, ⌥, ⌘, ⇧, and arrow keys.",
+    "zh": "无论使用哪种输入法，打出的文字都会原样传到 Mac。键盘上方设有一排手机键盘没有的按键：esc、tab、⌃ ⌥ ⌘ ⇧ 和方向键。"
+  },
+  "ios.b3": {
+    "where": "iPhone and iPad section, list of further points.",
+    "en": "The Mac app's menu bar opens as a native iOS or iPadOS menu.",
+    "zh": "Mac App 的菜单栏会以设备原生菜单的形式打开。"
+  },
+  "ios.b4": {
+    "where": "iPhone and iPad section, list of further points.",
+    "en": "Copied text syncs both ways, audio plays on the device, and windows support Picture in Picture.",
+    "zh": "拷贝的文字双向互通，声音在设备上播放，窗口还可进入画中画。"
+  },
+  "ios.b5": {
+    "where": "iPhone and iPad section, list of further points.",
+    "en": "Connected keyboards, trackpads, and mice work as they do on a Mac.",
+    "zh": "外接键盘、触控板和鼠标的操作方式与在 Mac 上相同。"
+  },
+  "ios.soon": {
+    "where": "iPhone and iPad section, shown while the app is not on the App Store.",
+    "en": "The iPhone and iPad app is not yet available on the App Store.",
+    "zh": "iPhone 和 iPad 版尚未在 App Store 上架。"
+  },
+  "ios.store": {
+    "where": "iPhone and iPad section, link to the App Store once the app is there.",
+    "en": "Get it on the App Store",
+    "zh": "前往 App Store 下载"
+  },
+  "ios.phone": {
+    "where": "Screen reader description of the phone picture. Not visible.",
+    "en": "A Mac note filling an iPhone screen at a comfortable reading size",
+    "zh": "Mac 上的一条备忘录占满 iPhone 屏幕，文字大小适合阅读"
+  },
+  "link.title": {
+    "where": "Heading of the section on pairing and on reaching a Mac from another network.",
+    "en": "Connecting",
+    "zh": "连接"
+  },
+  "pair.h": {
+    "where": "Connecting section, first half: heading.",
+    "en": "Pair once",
+    "zh": "配对一次"
+  },
+  "pair.p": {
+    "where": "Connecting section, first half: text.",
+    "en": "On first connection, both devices show the same six-digit code, and you click Allow on the other Mac. After that, they connect using a shared key negotiated directly between them. The key never crosses the network, and all traffic is encrypted. Ferry uses no accounts and no central servers.",
+    "zh": "首次连接时，两台设备会显示同一个六位数字，在另一台 Mac 上点击“允许”即可。此后两台设备使用共同生成的密钥连接，密钥本身不经过网络，连接全程加密。Ferry 不设账号，也没有自己的服务器。"
+  },
+  "pair.this": {
+    "where": "Pairing picture: label over the number shown on this Mac.",
+    "en": "This Mac",
+    "zh": "这台 Mac"
+  },
+  "pair.other": {
+    "where": "Pairing picture: label over the number shown on the other Mac.",
+    "en": "The other Mac",
+    "zh": "另一台 Mac"
+  },
+  "pair.allow": {
+    "where": "Pairing picture: the button on the other Mac. The app's own word.",
+    "en": "Allow",
+    "zh": "允许"
+  },
+  "away.h": {
+    "where": "Connecting section, second half: heading. In Chinese, the app's own phrase.",
+    "en": "Away from home",
+    "zh": "出门也能连"
+  },
+  "away.p": {
+    "where": "Connecting section, second half: text. Tailscale is a third-party networking app; keep its name.",
+    "en": "On different networks, Ferry reaches a paired Mac over Tailscale. Install Tailscale on both devices and sign in to the same account. There is nothing to toggle when leaving or returning: Ferry uses whichever address responds, and tells you what is missing if none does. The other Mac must be awake.",
+    "zh": "不在同一网络时，Ferry 通过 Tailscale 连回已配对的 Mac。在两台设备上安装 Tailscale 并登录同一账号即可。外出或回家都无需切换：哪个地址能接通，Ferry 就用哪个；都无法接通时，它会提示缺少的条件。另一台 Mac 需保持唤醒状态。"
+  },
+  "away.home": {
+    "where": "Route picture: the short route, taken on the same network.",
+    "en": "Same network",
+    "zh": "同一网络"
+  },
+  "away.homeBy": {
+    "where": "Route picture: how the short route is travelled.",
+    "en": "direct",
+    "zh": "直接连接"
+  },
+  "away.out": {
+    "where": "Route picture: the long route, taken from another network.",
+    "en": "Another network",
+    "zh": "其他网络"
+  },
+  "away.outBy": {
+    "where": "Route picture: how the long route is travelled.",
+    "en": "over Tailscale",
+    "zh": "通过 Tailscale"
+  },
+  "how.title": {
+    "where": "Heading of the section on how it works.",
+    "en": "How it works",
+    "zh": "工作原理"
+  },
+  "how.p1": {
+    "where": "How it works: first paragraph, on the virtual display.",
+    "en": "When you bring over the first window, the other Mac creates a virtual display matching the usable area of this Mac's screen and moves the window there. Because nothing else is on that display, the window is never covered, and it can expand to fill this Mac's screen regardless of the other Mac's display size. When the last window is sent back, the virtual display is removed.",
+    "zh": "拿过来第一个窗口时，另一台 Mac 会创建一块与这台 Mac 屏幕可用区域等大的虚拟显示器，并将窗口移至其上。上面没有其他内容，因此窗口不会被遮挡；无论另一台 Mac 自身的屏幕多小，窗口都能展开到这台 Mac 的屏幕大小。最后一个窗口送回后，虚拟显示器随即移除。"
+  },
+  "how.in.h": {
+    "where": "How it works: heading over the list of what travels to this Mac.",
+    "en": "What comes to this Mac",
+    "zh": "传过来的内容"
+  },
+  "how.in.1": {
+    "where": "How it works: something that travels to this Mac.",
+    "en": "The picture, as HEVC video of only the area around the windows",
+    "zh": "画面：仅编码窗口周围区域的 HEVC 视频"
+  },
+  "how.in.2": {
+    "where": "How it works: something that travels to this Mac.",
+    "en": "Each window's position and outline",
+    "zh": "每个窗口的位置和轮廓"
+  },
+  "how.in.3": {
+    "where": "How it works: something that travels to this Mac.",
+    "en": "App audio",
+    "zh": "App 的声音"
+  },
+  "how.in.4": {
+    "where": "How it works: something that travels to this Mac.",
+    "en": "Menus and pointer shape",
+    "zh": "菜单内容和指针形状"
+  },
+  "how.out.h": {
+    "where": "How it works: heading over the list of what travels to the other Mac.",
+    "en": "What goes to the other Mac",
+    "zh": "传过去的内容"
+  },
+  "how.out.1": {
+    "where": "How it works: something that travels to the other Mac.",
+    "en": "Pointer positions and clicks",
+    "zh": "指针位置和点击"
+  },
+  "how.out.2": {
+    "where": "How it works: something that travels to the other Mac.",
+    "en": "Scrolling and trackpad gestures, sent as native macOS events",
+    "zh": "滚动和触控板手势，以系统原生事件传送"
+  },
+  "how.out.3": {
+    "where": "How it works: something that travels to the other Mac.",
+    "en": "Keystrokes",
+    "zh": "按键"
+  },
+  "how.out.4": {
+    "where": "How it works: something that travels to the other Mac.",
+    "en": "Microphone audio, only while an app on the other Mac is recording",
+    "zh": "麦克风音频，仅在另一台 Mac 有 App 录音时传送"
+  },
+  "how.both": {
+    "where": "How it works: line under the two lists, on what travels both ways.",
+    "en": "The clipboard syncs both ways.",
+    "zh": "剪贴板双向同步。"
+  },
+  "how.p2": {
+    "where": "How it works: closing paragraph, on slow links.",
+    "en": "Video bitrate adapts to the network connection. On a slower link, the picture softens rather than falling behind.",
+    "zh": "视频码率随网络状况动态调整。网络变慢时，画面会变得柔和，而不会滞后。"
+  },
+  "get.title": {
+    "where": "Heading of the setup steps and downloads.",
+    "en": "Get started",
+    "zh": "开始使用"
+  },
+  "get.s1.h": {
+    "where": "Setup step 1, heading.",
+    "en": "Install Ferry Host on the Mac with the windows",
+    "zh": "在有窗口的另一台 Mac 上安装 Ferry Host"
+  },
+  "get.s1.p": {
+    "where": "Setup step 1, text. The two names are panes of System Settings; use the names macOS shows.",
+    "en": "It runs in the menu bar. In System Settings › Privacy & Security, grant access under Screen & System Audio Recording and under Accessibility.",
+    "zh": "它常驻菜单栏。前往“系统设置 › 隐私与安全”，在“录屏与系统录音”和“辅助功能”中为其开启权限。"
+  },
+  "get.s2.h": {
+    "where": "Setup step 2, heading.",
+    "en": "Install Ferry on the Mac you sit at",
+    "zh": "在面前的这台 Mac 上安装 Ferry"
+  },
+  "get.s2.p": {
+    "where": "Setup step 2, text.",
+    "en": "It lists the Macs on your network running Ferry Host.",
+    "zh": "打开后，它会列出同一网络中正在运行 Ferry Host 的 Mac。"
+  },
+  "get.s3.h": {
+    "where": "Setup step 3, heading.",
+    "en": "Pair, then pick a window",
+    "zh": "配对，然后点选窗口"
+  },
+  "get.s3.p": {
+    "where": "Setup step 3, text.",
+    "en": "When both Macs display the same six-digit code, click Allow on the other Mac. After that, click any window in the list to bring it over.",
+    "zh": "当两台 Mac 显示同一个六位数字时，在另一台 Mac 上点击“允许”。此后，点击列表中的任意窗口即可将它拿过来。"
+  },
+  "get.host.p": {
+    "where": "Download card for Ferry Host: where it goes.",
+    "en": "For the Mac with the windows",
+    "zh": "安装在有窗口的另一台 Mac 上"
+  },
+  "get.ferry.p": {
+    "where": "Download card for Ferry: where it goes.",
+    "en": "For the Mac you sit at",
+    "zh": "安装在面前的这台 Mac 上"
+  },
+  "get.download": {
+    "where": "Download button on each card. {version} is filled in.",
+    "en": "Download {version}",
+    "zh": "下载 {version}"
+  },
+  "get.soon": {
+    "where": "On each download card while there is nothing to download yet.",
+    "en": "Not yet available for download",
+    "zh": "暂未开放下载"
+  },
+  "get.req": {
+    "where": "Small print under the downloads: requirements.",
+    "en": "Both Macs require macOS 15 or later and Apple silicon, and must be on the same network or connected via Tailscale. The app interface is currently in Chinese.",
+    "zh": "两台 Mac 均需配备 Apple 芯片并运行 macOS 15 或更高版本，且处于同一网络或均已连接 Tailscale。App 界面目前仅提供中文。"
+  },
+  "get.open": {
+    "where": "Small print under the downloads: the license of the two Mac apps. GPL-3.0 is the license's name.",
+    "en": "Ferry and Ferry Host are free and open source, under the GPL-3.0 license.",
+    "zh": "Ferry 和 Ferry Host 免费开源，采用 GPL-3.0 许可证。"
+  },
+  "get.source": {
+    "where": "Link after the license line, to the source code on GitHub.",
+    "en": "Source on GitHub",
+    "zh": "在 GitHub 上查看源代码"
+  },
+  "lim.title": {
+    "where": "Heading of the list of limits.",
+    "en": "Limitations",
+    "zh": "目前的限制"
+  },
+  "lim.1": {
+    "where": "A limit.",
+    "en": "The other Mac has a single pointer. While you are using one of its windows, someone sitting at that Mac cannot use it at the same time.",
+    "zh": "另一台 Mac 只有一个指针。你操作窗口时，另一台 Mac 前的人无法同时使用它。"
+  },
+  "lim.2": {
+    "where": "A limit.",
+    "en": "Bringing over the first window takes about two seconds while the virtual display is created.",
+    "zh": "拿过来第一个窗口大约需要等待两秒，因为此时正在创建虚拟显示器。"
+  },
+  "lim.3": {
+    "where": "A limit.",
+    "en": "Files cannot be dragged or pasted between Macs. Clipboard text and images work as usual.",
+    "zh": "不支持跨设备拖放或粘贴文件。剪贴板中的文字和图片可以正常粘贴。"
+  },
+  "lim.4": {
+    "where": "A limit.",
+    "en": "Audio from remote apps also continues to play through the other Mac's speakers.",
+    "zh": "远端 App 的声音仍会同时在另一台 Mac 的扬声器上播放。"
+  },
+  "lim.5": {
+    "where": "A limit.",
+    "en": "The other Mac can connect to one device at a time. A new connection replaces the previous one.",
+    "zh": "另一台 Mac 一次只能连接一台设备，新连入的设备会接替原有的连接。"
+  },
+  "privacy.meta.title": {
+    "where": "Privacy page: browser tab title and link previews.",
+    "en": "Privacy · Ferry",
+    "zh": "隐私 · Ferry"
+  },
+  "privacy.meta.desc": {
+    "where": "Privacy page: search result and link preview description.",
+    "en": "Ferry has no accounts, no servers and no tracking. What its apps and this website keep, and where.",
+    "zh": "Ferry 没有账号，没有服务器，也没有追踪。这里说明它的应用和本网站保留哪些内容，以及存放在哪里。"
+  },
+  "privacy.title": {
+    "where": "Privacy page: its headline. Also the footer link to the page.",
+    "en": "Privacy",
+    "zh": "隐私"
+  },
+  "privacy.lead": {
+    "where": "Privacy page: paragraph under the headline.",
+    "en": "Ferry collects no information about you. Its apps have no accounts, send nothing to us and contain no analytics or tracking. This page says what they keep, and where.",
+    "zh": "Ferry 不会收集关于你的任何信息。它的应用没有账号，不会向我们发送任何内容，也没有分析或追踪。本页说明它们会保留什么，以及保存在哪里。"
+  },
+  "privacy.updated": {
+    "where": "Privacy page: small line under the first paragraph, the date of this version.",
+    "en": "Updated 24 November 2026",
+    "zh": "更新于 2026 年 11 月 24 日"
+  },
+  "privacy.who.h": {
+    "where": "Privacy page: section heading.",
+    "en": "Who makes Ferry",
+    "zh": "Ferry 由谁开发"
+  },
+  "privacy.who.p": {
+    "where": "Privacy page: who makes the apps.",
+    "en": "Ferry and Ferry Host for Mac, and Ferry for iPhone and iPad, are made by JunJayDev.",
+    "zh": "Mac 版 Ferry 和 Ferry Host，以及 iPhone 和 iPad 版 Ferry，均由 JunJayDev 开发。"
+  },
+  "privacy.link.h": {
+    "where": "Privacy page: section heading, on how the devices connect.",
+    "en": "Between your devices",
+    "zh": "设备之间的连接"
+  },
+  "privacy.link.p1": {
+    "where": "Privacy page: how devices connect.",
+    "en": "Your devices connect to each other, over your local network or over Tailscale. No server of ours is in between, and we never see what you do.",
+    "zh": "你的设备之间通过本地网络或 Tailscale 直接连接。中间没有我们的服务器，我们也看不到你的任何操作。"
+  },
+  "privacy.link.p2": {
+    "where": "Privacy page: pairing and encryption.",
+    "en": "The first time, two devices are paired: both show the same six-digit code, and you allow the pairing on the Mac that has the windows. After that, everything they send each other is encrypted with TLS: the picture, sound, clicks, keys, the clipboard and the microphone.",
+    "zh": "首次连接时，两台设备需要先配对：双方会显示相同的 6 位数字，你在窗口所在的那台 Mac 上允许配对。之后，它们之间传输的一切内容都会使用 TLS 加密，包括画面、声音、点击、按键、剪贴板和麦克风。"
+  },
+  "privacy.link.p3": {
+    "where": "Privacy page: what devices tell each other.",
+    "en": "Ferry Host announces itself on your local network under its Mac's name, so that Ferry can find it. Paired devices know each other's names.",
+    "zh": "Ferry Host 会以所在 Mac 的名称在本地网络中广播自己，以便 Ferry 发现它。已配对的设备会知道彼此的名称。"
+  },
+  "privacy.kept.h": {
+    "where": "Privacy page: section heading.",
+    "en": "What stays on your devices",
+    "zh": "留在你设备上的内容"
+  },
+  "privacy.kept.mac": {
+    "where": "Privacy page: where a Mac keeps the pairing keys. Keep the folder path as it is.",
+    "en": "On a Mac, pairing keys are files in ~/Library/Application Support/Ferry that only your user account can read.",
+    "zh": "在 Mac 上，配对密钥以文件形式保存在 ~/Library/Application Support/Ferry 中，只有你的用户账号可以读取。"
+  },
+  "privacy.kept.ios": {
+    "where": "Privacy page: where iPhone and iPad keep the pairing keys.",
+    "en": "On iPhone and iPad, pairing keys are in the keychain, on that device only. They are not synced through iCloud Keychain.",
+    "zh": "在 iPhone 和 iPad 上，配对密钥保存在钥匙串中，仅限该设备使用，不会通过 iCloud 钥匙串同步。"
+  },
+  "privacy.kept.rest": {
+    "where": "Privacy page: settings and logs.",
+    "en": "Settings and the apps' logs also stay on the device. The apps never send them anywhere.",
+    "zh": "设置和应用日志也留在设备上，应用不会将它们发送到任何地方。"
+  },
+  "privacy.perm.h": {
+    "where": "Privacy page: section heading, on the system permissions the apps ask for.",
+    "en": "Permissions",
+    "zh": "权限"
+  },
+  "privacy.perm.p": {
+    "where": "Privacy page: line over the list of permissions.",
+    "en": "macOS and iOS ask you before Ferry can use any of these. Each is used only for what is listed here.",
+    "zh": "在 Ferry 使用以下任何权限之前，macOS 和 iOS 都会先征求你的同意。每项权限仅用于下面列出的用途。"
+  },
+  "privacy.perm.screen.h": {
+    "where": "Privacy page, permissions list: name of a macOS permission (as in System Settings › Privacy & Security), then the app that asks for it.",
+    "en": "Screen & System Audio Recording, Ferry Host",
+    "zh": "录屏与系统录音，Ferry Host"
+  },
+  "privacy.perm.screen.p": {
+    "where": "Privacy page, permissions list: what it is used for.",
+    "en": "To capture the windows you bring over, and the sound of their apps.",
+    "zh": "用于捕获你带过来的窗口，以及这些应用的声音。"
+  },
+  "privacy.perm.access.h": {
+    "where": "Privacy page, permissions list: name of a macOS permission, then the app that asks for it.",
+    "en": "Accessibility, Ferry Host",
+    "zh": "辅助功能，Ferry Host"
+  },
+  "privacy.perm.access.p": {
+    "where": "Privacy page, permissions list: what it is used for.",
+    "en": "To move those windows and to pass your clicks, scrolling and keys to their apps.",
+    "zh": "用于移动这些窗口，并将你的点击、滚动和按键操作传递给对应应用。"
+  },
+  "privacy.perm.network.h": {
+    "where": "Privacy page, permissions list: name of a system permission, then the apps that ask for it.",
+    "en": "Local Network, all apps",
+    "zh": "本地网络，所有应用"
+  },
+  "privacy.perm.network.p": {
+    "where": "Privacy page, permissions list: what it is used for.",
+    "en": "To find your other devices and connect to them.",
+    "zh": "用于发现你的其他设备并与之连接。"
+  },
+  "privacy.perm.mic.h": {
+    "where": "Privacy page, permissions list: name of a system permission, then the app that asks for it.",
+    "en": "Microphone, Ferry for Mac",
+    "zh": "麦克风，Mac 版 Ferry"
+  },
+  "privacy.perm.mic.p": {
+    "where": "Privacy page, permissions list: what it is used for. The Ferry menu is the app's menu in the menu bar.",
+    "en": "So that apps on the other Mac can use this Mac's microphone. Ferry turns the microphone on only while one of those apps is recording, and the sound goes only to your other Mac. You can switch this off in the Ferry menu.",
+    "zh": "让另一台 Mac 上的应用可以使用这台 Mac 的麦克风。Ferry 仅在那些应用录音时才会开启麦克风，声音也只会传到你的另一台 Mac。你可以在 Ferry 菜单中关闭此功能。"
+  },
+  "privacy.tailscale": {
+    "where": "Privacy page, Tailscale section. Tailscale is a third-party networking app.",
+    "en": "To reach a Mac on another network, Ferry can use Tailscale, if you install it. Tailscale is a separate service with its own privacy policy. Ferry's connections stay encrypted with TLS when they pass through it.",
+    "zh": "如果你安装了 Tailscale，Ferry 可以通过它连接位于其他网络的 Mac。Tailscale 是一项独立服务，有自己的隐私政策。经由它传输时，Ferry 的连接仍保持 TLS 加密。"
+  },
+  "privacy.store": {
+    "where": "Privacy page, App Store section.",
+    "en": "Ferry for iPhone and iPad comes from the App Store. Apple handles purchases and downloads there; we do not receive your payment details.",
+    "zh": "iPhone 和 iPad 版 Ferry 通过 App Store 分发。购买和下载由 Apple 处理，我们不会收到你的付款信息。"
+  },
+  "privacy.site.h": {
+    "where": "Privacy page: section heading, on the website itself.",
+    "en": "This website",
+    "zh": "本网站"
+  },
+  "privacy.site.p1": {
+    "where": "Privacy page: what the website stores in the browser.",
+    "en": "This website sets no cookies and loads nothing from other sites: no analytics, no ads, no outside fonts. If you pick a language with the language link, your browser remembers the choice in its local storage. It is not sent anywhere.",
+    "zh": "本网站不设置 Cookie，也不从其他网站加载任何内容：没有分析，没有广告，也没有外部字体。如果你通过语言链接选择了语言，浏览器会将该选择保存在本地存储中，不会发送到任何地方。"
+  },
+  "privacy.site.p2": {
+    "where": "Privacy page: server logs of the web host.",
+    "en": "The web host may keep standard server logs, such as IP addresses and the pages requested.",
+    "zh": "网站托管服务商可能会保留标准的服务器日志，例如 IP 地址和请求的页面。"
+  },
+  "privacy.changes.h": {
+    "where": "Privacy page: section heading.",
+    "en": "Changes and questions",
+    "zh": "变更与疑问"
+  },
+  "privacy.changes.p": {
+    "where": "Privacy page: what happens when the policy changes.",
+    "en": "If this policy changes, this page will change with it, along with the date at the top.",
+    "zh": "如果本隐私政策有变更，本页内容和顶部的更新日期也会随之更新。"
+  },
+  "privacy.ask": {
+    "where": "Privacy page: sentence before a link to the Support page.",
+    "en": "To ask about this policy, use the ways listed on the support page:",
+    "zh": "如果你对本政策有任何疑问，可以通过支持页面上列出的方式联系我们："
+  },
+  "support.meta.title": {
+    "where": "Support page: browser tab title and link previews.",
+    "en": "Support · Ferry",
+    "zh": "支持 · Ferry"
+  },
+  "support.meta.desc": {
+    "where": "Support page: search result and link preview description.",
+    "en": "Requirements, setup and where to ask about Ferry for Mac, iPhone and iPad.",
+    "zh": "Mac、iPhone 和 iPad 版 Ferry 的系统要求、设置方法及求助方式。"
+  },
+  "support.title": {
+    "where": "Support page: its headline. Also the footer link to the page and the link text on the privacy page.",
+    "en": "Support",
+    "zh": "支持"
+  },
+  "support.lead": {
+    "where": "Support page: paragraph under the headline.",
+    "en": "Help with Ferry and Ferry Host on the Mac, and with Ferry for iPhone and iPad.",
+    "zh": "关于 Mac 版 Ferry 和 Ferry Host，以及 iPhone 和 iPad 版 Ferry 的使用帮助。"
+  },
+  "support.ask.h": {
+    "where": "Support page: section heading, on where to ask for help.",
+    "en": "Ask a question",
+    "zh": "提出问题"
+  },
+  "support.ask.issues": {
+    "where": "Support page: link to the issue list of the GitHub repository.",
+    "en": "Report a problem or ask a question on GitHub",
+    "zh": "在 GitHub 上报告问题或提问"
+  },
+  "support.ask.mail": {
+    "where": "Support page: words before the support email address.",
+    "en": "Or write to",
+    "zh": "或发送邮件至"
+  },
+  "support.ask.soon": {
+    "where": "Support page: shown while there is neither a GitHub page nor an email address yet.",
+    "en": "Ways to reach us are not available yet.",
+    "zh": "联系方式暂未开放。"
+  },
+  "support.req.h": {
+    "where": "Support page: section heading.",
+    "en": "Requirements",
+    "zh": "系统要求"
+  },
+  "support.req.mac": {
+    "where": "Support page, requirements: the Mac apps.",
+    "en": "Ferry and Ferry Host: two Macs with Apple silicon and macOS 15 or later, on the same network or both connected to Tailscale.",
+    "zh": "Ferry 和 Ferry Host：两台配备 Apple 芯片、运行 macOS 15 或更新版本的 Mac，处于同一网络，或均已连接到 Tailscale。"
+  },
+  "support.req.ios": {
+    "where": "Support page, requirements: the iPhone and iPad app.",
+    "en": "Ferry for iPhone and iPad: iOS 18 or iPadOS 18 or later, and a Mac running Ferry Host.",
+    "zh": "iPhone 和 iPad 版 Ferry：iOS 18 或 iPadOS 18 及更新版本，以及一台运行 Ferry Host 的 Mac。"
+  },
+  "support.req.lang": {
+    "where": "Support page, requirements: the language of the apps.",
+    "en": "The apps' interface is currently in Chinese.",
+    "zh": "应用界面目前为中文。"
+  },
+  "support.setup.h": {
+    "where": "Support page: section heading over the setup steps.",
+    "en": "Setting up",
+    "zh": "设置步骤"
+  },
+  "support.setup.ios": {
+    "where": "Support page: setup on iPhone and iPad, after the three steps for the Macs.",
+    "en": "On iPhone or iPad, open Ferry, choose the Mac in the list and pair the same way: when both show the same six-digit code, click Allow on the Mac.",
+    "zh": "在 iPhone 或 iPad 上打开 Ferry，在列表中选择 Mac，并用同样的方式配对：当两边显示相同的 6 位数字时，在 Mac 上点击“允许”。"
+  },
+  "support.fix.h": {
+    "where": "Support page: section heading over common problems.",
+    "en": "If something does not work",
+    "zh": "如果遇到问题"
+  },
+  "support.fix.list.h": {
+    "where": "Support page, common problems: the problem.",
+    "en": "The other Mac is not in the list",
+    "zh": "列表中没有另一台 Mac"
+  },
+  "support.fix.list.p": {
+    "where": "Support page, common problems: what to do.",
+    "en": "Check that Ferry Host is running on it and that both devices are on the same network. The first time it runs, Ferry Host asks whether it may find devices on your local network; allow it.",
+    "zh": "请确认另一台 Mac 上正在运行 Ferry Host，且两台设备处于同一网络。Ferry Host 首次运行时会询问是否允许查找本地网络上的设备，请选择“允许”。"
+  },
+  "support.fix.black.h": {
+    "where": "Support page, common problems: the problem.",
+    "en": "A window stays black or does not respond",
+    "zh": "窗口一直黑屏或没有响应"
+  },
+  "support.fix.black.p": {
+    "where": "Support page, common problems: what to do. The names are panes of System Settings on the Mac.",
+    "en": "On the other Mac, in System Settings › Privacy & Security, check that Ferry Host is allowed under Screen & System Audio Recording and under Accessibility.",
+    "zh": "在另一台 Mac 上，前往“系统设置 › 隐私与安全”，检查“录屏与系统录音”和“辅助功能”中是否已允许 Ferry Host。"
+  },
+  "support.fix.mic.h": {
+    "where": "Support page, common problems: the problem.",
+    "en": "Apps on the other Mac cannot hear the microphone",
+    "zh": "另一台 Mac 上的应用收不到麦克风声音"
+  },
+  "support.fix.mic.p": {
+    "where": "Support page, common problems: what to do. BlackHole 2ch is a third-party virtual audio device.",
+    "en": "Install BlackHole 2ch on the other Mac and make it the default input. Ferry Host's menu says whether it is set up.",
+    "zh": "在另一台 Mac 上安装 BlackHole 2ch，并将其设为默认输入设备。Ferry Host 的菜单中会显示是否已设置好。"
+  },
+  "support.docs.h": {
+    "where": "Support page: section heading, on the full documentation.",
+    "en": "Documentation",
+    "zh": "文档"
+  },
+  "support.docs.link": {
+    "where": "Support page: link to the README on GitHub.",
+    "en": "Read the full guide on GitHub",
+    "zh": "在 GitHub 上阅读完整指南"
+  },
+  "foot.marks": {
+    "where": "Footer small print: other companies' names used on the page.",
+    "en": "Mac, macOS, iPhone, iPad, and App Store are trademarks of Apple Inc. Tailscale and BlackHole belong to their owners, and Ferry is not affiliated with them.",
+    "zh": "Mac、macOS、iPhone、iPad 和 App Store 是 Apple Inc. 的商标。Tailscale 和 BlackHole 归各自所有者所有，Ferry 与它们没有关联。"
+  }
+}

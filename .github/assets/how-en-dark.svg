@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="380" viewBox="0 0 900 380" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 9 5 1 9" fill="none" stroke="#5ac0d3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect x="1" y="1" width="298" height="378" rx="18" fill="#151b23" stroke="#3d444d"/>
+<text x="26" y="44" font-size="19" font-weight="700" fill="#f0f6fc">Other Mac</text>
+<text x="26" y="68" font-size="14" fill="#9198a1">Runs Ferry Host</text>
+<rect x="26" y="92" width="150" height="96" rx="8" fill="#2b3c46"/><rect x="31" y="97" width="140" height="86" rx="4" fill="#1d2a33"/>
+<rect x="40" y="108" width="70" height="48" rx="7" fill="#26343e" stroke="#3d444d" stroke-width="1"/><path d="M41 124h68" stroke="#3d444d"/><circle cx="50" cy="116.5" r="3" fill="#ff5f57"/><circle cx="59" cy="116.5" r="3" fill="#febc2e"/><circle cx="68" cy="116.5" r="3" fill="#28c840"/><rect x="52" y="134" width="49.0" height="5" rx="2.5" fill="#3a4a55" opacity="0.9"/><rect x="92" y="128" width="68" height="46" rx="7" fill="#26343e" stroke="#3d444d" stroke-width="1"/><path d="M93 144h66" stroke="#3d444d"/><circle cx="102" cy="136.5" r="3" fill="#ff5f57"/><circle cx="111" cy="136.5" r="3" fill="#febc2e"/><circle cx="120" cy="136.5" r="3" fill="#28c840"/><rect x="104" y="154" width="47.599999999999994" height="5" rx="2.5" fill="#3a4a55" opacity="0.9"/>
+<rect x="26" y="222" width="248" height="130" rx="10" fill="none" stroke="#5ac0d3" stroke-width="1.6" stroke-dasharray="6 5"/>
+<text x="26" y="212" font-size="13" font-weight="600" fill="#5ac0d3">Virtual display</text>
+<rect x="62" y="242" width="176" height="92" rx="7" fill="#26343e" stroke="#5ac0d3" stroke-width="2"/><path d="M63 258h174" stroke="#3d444d"/><circle cx="72" cy="250.5" r="3" fill="#ff5f57"/><circle cx="81" cy="250.5" r="3" fill="#febc2e"/><circle cx="90" cy="250.5" r="3" fill="#28c840"/><rect x="74" y="268" width="123.19999999999999" height="5" rx="2.5" fill="#5ac0d3" opacity="0.55"/><rect x="74" y="280" width="102.08" height="5" rx="2.5" fill="#5ac0d3" opacity="0.55"/><rect x="74" y="292" width="80.96" height="5" rx="2.5" fill="#5ac0d3" opacity="0.55"/><rect x="74" y="304" width="123.19999999999999" height="5" rx="2.5" fill="#5ac0d3" opacity="0.55"/><rect x="74" y="316" width="102.08" height="5" rx="2.5" fill="#5ac0d3" opacity="0.55"/>
+<rect x="601" y="1" width="298" height="378" rx="18" fill="#151b23" stroke="#3d444d"/>
+<text x="626" y="44" font-size="19" font-weight="700" fill="#f0f6fc">This Mac</text>
+<text x="626" y="68" font-size="14" fill="#9198a1">Runs Ferry</text>
+<rect x="626" y="92" width="248" height="260" rx="10" fill="#2b3c46"/><rect x="632" y="98" width="236" height="248" rx="6" fill="#1d2a33"/>
+<rect x="632" y="98" width="236" height="14" rx="0" fill="#26343e" opacity=".9"/>
+<rect x="646" y="126" width="96" height="70" rx="7" fill="#26343e" stroke="#3d444d" stroke-width="1"/><path d="M647 142h94" stroke="#3d444d"/><circle cx="656" cy="134.5" r="3" fill="#ff5f57"/><circle cx="665" cy="134.5" r="3" fill="#febc2e"/><circle cx="674" cy="134.5" r="3" fill="#28c840"/><rect x="658" y="152" width="67.19999999999999" height="5" rx="2.5" fill="#3a4a55" opacity="0.9"/><rect x="658" y="164" width="55.67999999999999" height="5" rx="2.5" fill="#3a4a55" opacity="0.9"/><rect x="658" y="176" width="44.16" height="5" rx="2.5" fill="#3a4a55" opacity="0.9"/><rect x="662" y="212" width="176" height="92" rx="7" fill="#26343e" stroke="#5ac0d3" stroke-width="2"/><path d="M663 228h174" stroke="#3d444d"/><circle cx="672" cy="220.5" r="3" fill="#ff5f57"/><circle cx="681" cy="220.5" r="3" fill="#febc2e"/><circle cx="690" cy="220.5" r="3" fill="#28c840"/><rect x="674" y="238" width="123.19999999999999" height="5" rx="2.5" fill="#5ac0d3" opacity="0.55"/><rect x="674" y="250" width="102.08" height="5" rx="2.5" fill="#5ac0d3" opacity="0.55"/><rect x="674" y="262" width="80.96" height="5" rx="2.5" fill="#5ac0d3" opacity="0.55"/><rect x="674" y="274" width="123.19999999999999" height="5" rx="2.5" fill="#5ac0d3" opacity="0.55"/><rect x="674" y="286" width="102.08" height="5" rx="2.5" fill="#5ac0d3" opacity="0.55"/>
+<path d="M318 150H582" stroke="#5ac0d3" stroke-width="2" marker-end="url(#a)"/>
+<text x="450" y="88" text-anchor="middle" font-size="14" fill="#f0f6fc">HEVC video</text>
+<text x="450" y="108" text-anchor="middle" font-size="14" fill="#f0f6fc">Window outlines</text>
+<text x="450" y="128" text-anchor="middle" font-size="14" fill="#f0f6fc">Sound &amp; menus</text>
+<path d="M582 268H318" stroke="#5ac0d3" stroke-width="2" marker-end="url(#a)"/>
+<text x="450" y="298" text-anchor="middle" font-size="14" fill="#f0f6fc">Pointer &amp; clicks</text>
+<text x="450" y="318" text-anchor="middle" font-size="14" fill="#f0f6fc">Scroll &amp; gestures</text>
+<text x="450" y="338" text-anchor="middle" font-size="14" fill="#f0f6fc">Keys &amp; microphone</text>
+<rect x="297.9375" y="193" width="304.125" height="32" rx="16" fill="#12323d"/>
+<g transform="translate(311.9375 202)" fill="none" stroke="#5ac0d3" stroke-width="1.5" stroke-linecap="round"><rect x="0" y="5" width="10" height="8" rx="1.5"/><path d="M2.3 5V3.4a2.7 2.7 0 0 1 5.4 0V5"/></g>
+<text x="458" y="214" text-anchor="middle" font-size="12.5" font-weight="600" fill="#5ac0d3">TLS encrypted · Local network or Tailscale</text>
+</svg>

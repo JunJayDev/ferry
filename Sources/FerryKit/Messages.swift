@@ -1,0 +1,653 @@
+import CoreGraphics
+import Foundation
+
+// Coordinates. "Stage points" are points on the host's stage display, origin
+// at its top-left corner, y growing downward. The stage is a virtual display
+// the host creates for the session; every window being ferried lives on it.
+
+public struct StageRect: Codable, Equatable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    public init(_ rect: CGRect) {
+        self.init(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height)
+    }
+
+    public var cgRect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
+
+// MARK: - Client → host
+
+/// The local screen the remote windows will appear on.
+public struct ScreenInfo: Codable, Equatable {
+    /// Size, in points, of the area of the screen that windows may occupy.
+    /// The stage's usable area is made exactly this size, so a remote window
+    /// that fills the stage fills the local screen.
+    public var visibleWidth: Double
+    public var visibleHeight: Double
+    public var scale: Double
+    public var refreshRate: Double
+
+    public init(visibleWidth: Double, visibleHeight: Double, scale: Double, refreshRate: Double) {
+        self.visibleWidth = visibleWidth
+        self.visibleHeight = visibleHeight
+        self.scale = scale
+        self.refreshRate = refreshRate
+    }
+}
+
+public struct Hello: Codable {
+    public var version: Int
+    public var clientName: String
+    /// The client's interface language ("zh", "en"), for the notices the
+    /// host words for it. Absent from older clients: the host's own then.
+    public var language: String?
+
+    public init(version: Int, clientName: String, language: String? = Language.code) {
+        self.version = version
+        self.clientName = clientName
+        self.language = language
+    }
+}
+
+public enum MouseKind: String, Codable {
+    case move, down, up, drag
+}
+
+public struct MouseEvent: Codable {
+    public var kind: MouseKind
+    /// 0 left, 1 right, 2 and up: other buttons.
+    public var button: Int
+    public var x: Double
+    public var y: Double
+    public var clickCount: Int
+    /// `CGEventFlags` raw value.
+    public var flags: UInt64
+    public var dx: Double
+    public var dy: Double
+    public var pressure: Double
+    /// Client `uptime()`.
+    public var time: Double
+
+    public init(kind: MouseKind, button: Int, x: Double, y: Double, clickCount: Int, flags: UInt64,
+                dx: Double, dy: Double, pressure: Double, time: Double) {
+        self.kind = kind
+        self.button = button
+        self.x = x
+        self.y = y
+        self.clickCount = clickCount
+        self.flags = flags
+        self.dx = dx
+        self.dy = dy
+        self.pressure = pressure
+        self.time = time
+    }
+}
+
+/// A scroll or trackpad gesture event, carried as the system's own serialized
+/// form so that phases, momentum and gesture values arrive untouched.
+public struct RawEvent: Codable {
+    public var data: Data
+    public var x: Double
+    public var y: Double
+    public var time: Double
+
+    public init(data: Data, x: Double, y: Double, time: Double) {
+        self.data = data
+        self.x = x
+        self.y = y
+        self.time = time
+    }
+}
+
+/// Scrolling by fingers on glass, where there is no system event to pass
+/// along: only how far, and where in the gesture this step falls. The host
+/// builds the event its apps expect.
+public struct ScrollEvent: Codable, Equatable {
+    public enum Phase: String, Codable {
+        /// Fingers down and moving.
+        case began, changed, ended, cancelled
+        /// Fingers lifted; the content coasts on.
+        case momentumBegan, momentum, momentumEnded
+    }
+
+    public var phase: Phase
+    /// How far the content moves, in stage points: positive `dy` moves it
+    /// down the screen (showing what was above), positive `dx` to the right.
+    public var dx: Double
+    public var dy: Double
+    /// The stage point under the fingers.
+    public var x: Double
+    public var y: Double
+    /// `CGEventFlags` raw value.
+    public var flags: UInt64
+    /// Client `uptime()`.
+    public var time: Double
+
+    public init(phase: Phase, dx: Double, dy: Double, x: Double, y: Double, flags: UInt64 = 0, time: Double) {
+        self.phase = phase
+        self.dx = dx
+        self.dy = dy
+        self.x = x
+        self.y = y
+        self.flags = flags
+        self.time = time
+    }
+}
+
+/// A pinch meant for the remote app, as a trackpad would report it.
+public struct MagnifyEvent: Codable, Equatable {
+    public enum Phase: String, Codable { case began, changed, ended }
+
+    public var phase: Phase
+    /// The change since the last step: 0.1 is ten percent larger.
+    public var magnification: Double
+    public var x: Double
+    public var y: Double
+    public var time: Double
+
+    public init(phase: Phase, magnification: Double, x: Double, y: Double, time: Double) {
+        self.phase = phase
+        self.magnification = magnification
+        self.x = x
+        self.y = y
+        self.time = time
+    }
+}
+
+/// A touch that means "click here", from a finger, which is far less exact
+/// than a pointer. The host may land the click on the control next to the
+/// point when the point itself is on nothing that takes a click.
+public struct TapEvent: Codable, Equatable {
+    public var x: Double
+    public var y: Double
+    /// 0 left, 1 right.
+    public var button: Int
+    /// 1 for a single tap, 2 for the second tap of a double tap.
+    public var clickCount: Int
+    /// How far from the point a control may be and still get the click, in
+    /// stage points. 0: exactly where the finger was.
+    public var reach: Double
+    public var flags: UInt64
+    public var time: Double
+
+    public init(x: Double, y: Double, button: Int, clickCount: Int, reach: Double, flags: UInt64 = 0,
+                time: Double) {
+        self.x = x
+        self.y = y
+        self.button = button
+        self.clickCount = clickCount
+        self.reach = reach
+        self.flags = flags
+        self.time = time
+    }
+}
+
+public struct KeyEvent: Codable {
+    public var keyCode: UInt16
+    public var down: Bool
+    /// True for a modifier key going down or up.
+    public var modifier: Bool
+    public var flags: UInt64
+    public var isRepeat: Bool
+    public var keyboardType: Int
+    public var time: Double
+
+    public init(keyCode: UInt16, down: Bool, modifier: Bool, flags: UInt64, isRepeat: Bool,
+                keyboardType: Int, time: Double) {
+        self.keyCode = keyCode
+        self.down = down
+        self.modifier = modifier
+        self.flags = flags
+        self.isRepeat = isRepeat
+        self.keyboardType = keyboardType
+        self.time = time
+    }
+}
+
+public struct ClipboardContent: Codable, Equatable {
+    /// Pasteboard type identifier → bytes.
+    public var items: [String: Data]
+    public init(items: [String: Data]) { self.items = items }
+}
+
+public enum ClientMessage: Codable {
+    case hello(Hello)
+    case listWindows
+    /// Move a window onto the stage and start showing it locally. With
+    /// `focus`, also bring it forward and give it the host's keyboard. The
+    /// stage is created for `screen` if there is none yet. With `frame`, the
+    /// window is given that rectangle of the stage (stage points) instead of
+    /// keeping its size in the middle: a phone asks for its own shape.
+    case pull(windowID: UInt32, focus: Bool, screen: ScreenInfo, frame: StageRect? = nil)
+    /// Give a window on the stage another rectangle (stage points): the
+    /// client's room for it changed (rotation, keyboard, zoom). The host
+    /// answers with `placed`.
+    case place(windowID: UInt32, frame: StageRect)
+    /// Put a window back where it was before `pull`.
+    case release(windowID: UInt32)
+    /// Make a ferried window the one that receives keys on the host.
+    case focus(windowID: UInt32)
+    case mouse(MouseEvent)
+    case raw(RawEvent)
+    case key(KeyEvent)
+    case scroll(ScrollEvent)
+    case magnify(MagnifyEvent)
+    case tap(TapEvent)
+    /// Text to type as it is, whatever keyboard or input method the host has
+    /// selected: what an on-screen keyboard or its input method produced.
+    case text(String)
+    case clipboard(ClipboardContent)
+    case inputSource(id: String)
+    /// Ask for the menu bar of the app whose window is in front on the stage.
+    case requestMenus
+    /// Choose a menu item. `path` holds the index at each level; `titles` the
+    /// titles along the way, so a menu that changed in the meantime cannot
+    /// cause a different item to be chosen.
+    case chooseMenu(pid: Int32, path: [Int], titles: [String])
+    case requestKeyframe
+    /// How long pictures took from capture to the client's screen lately, in
+    /// seconds. The host slows down when that grows.
+    case videoDelay(seconds: Double)
+    /// Whether to send the sound of the apps that have windows on the stage.
+    case audio(enabled: Bool)
+    /// Ask for a small picture of each window in the list, at most `maxSide`
+    /// pixels on its longer side. They arrive one by one as `preview`.
+    case requestPreviews(maxSide: Int)
+    /// Ask for an app's icon, `side` pixels square: larger than the ones
+    /// that come with the window list, for this Mac's Dock. Only for a host
+    /// whose `Welcome` says `appIcons`. It arrives as `appIcon`.
+    case requestAppIcon(pid: Int32, side: Int)
+    /// Ask to be told the shape of the host's desktop, now and whenever it
+    /// changes. Only for a host whose `Welcome` says `desktop`. It arrives
+    /// as `desktop`.
+    case watchDesktop
+    case ping(id: UInt32, clientTime: Double)
+}
+
+// MARK: - Host → client
+
+public struct Welcome: Codable {
+    public var version: Int
+    public var hostName: String
+    public var screenRecording: Bool
+    public var accessibility: Bool
+    /// The host's name on the Tailscale network, when Tailscale is running
+    /// there. A phone that learns it at home can come back from anywhere
+    /// without anyone typing an address.
+    public var tailscaleAddress: String?
+    /// True when the host answers `requestAppIcon`. Not a new protocol
+    /// version: a host without it says nothing, and is not asked.
+    public var appIcons: Bool?
+    /// True when the host answers `watchDesktop`.
+    public var desktop: Bool?
+
+    public init(version: Int, hostName: String, screenRecording: Bool, accessibility: Bool,
+                tailscaleAddress: String? = nil, appIcons: Bool? = nil, desktop: Bool? = nil) {
+        self.version = version
+        self.hostName = hostName
+        self.screenRecording = screenRecording
+        self.accessibility = accessibility
+        self.tailscaleAddress = tailscaleAddress
+        self.appIcons = appIcons
+        self.desktop = desktop
+    }
+}
+
+/// The stage the host has just created. It exists only while windows are
+/// being ferried: the first pull creates it, and it goes away shortly after
+/// the last window has left it.
+public struct StageInfo: Codable, Equatable {
+    /// Full size of the stage display in points.
+    public var width: Double
+    public var height: Double
+    /// The part of the stage windows may occupy (below its menu bar).
+    public var visible: StageRect
+    public var scale: Double
+
+    public init(width: Double, height: Double, visible: StageRect, scale: Double) {
+        self.width = width
+        self.height = height
+        self.visible = visible
+        self.scale = scale
+    }
+}
+
+/// A window on the host the user could ferry over.
+public struct WindowInfo: Codable, Identifiable, Equatable {
+    public var id: UInt32
+    public var pid: Int32
+    public var app: String
+    public var bundleID: String?
+    public var title: String
+    public var width: Double
+    public var height: Double
+    public var onStage: Bool
+    public var minimized: Bool
+
+    public init(id: UInt32, pid: Int32, app: String, bundleID: String?, title: String,
+                width: Double, height: Double, onStage: Bool, minimized: Bool) {
+        self.id = id
+        self.pid = pid
+        self.app = app
+        self.bundleID = bundleID
+        self.title = title
+        self.width = width
+        self.height = height
+        self.onStage = onStage
+        self.minimized = minimized
+    }
+}
+
+/// A small picture of a window, for a list that shows what each window
+/// looks like.
+public struct WindowPreview: Codable {
+    public var windowID: UInt32
+    public var jpeg: Data
+    /// Size of the picture in pixels.
+    public var width: Int
+    public var height: Int
+
+    public init(windowID: UInt32, jpeg: Data, width: Int, height: Int) {
+        self.windowID = windowID
+        self.jpeg = jpeg
+        self.width = width
+        self.height = height
+    }
+}
+
+/// The host's desktop as other programs on the host see it: the box around
+/// all its displays, and the box around its own ones, without the displays
+/// Ferry adds (the stage, a decoy). In the host's global coordinates.
+///
+/// A program that shares one mouse between computers (Deskflow, Synergy,
+/// Barrier) takes the whole box for the host's screen and places the edges
+/// where the pointer crosses over by percentages of it. While a stage
+/// exists the host's own screen is only a part of that box, a different
+/// part for every size of stage; these numbers say which.
+public struct HostDesktop: Codable, Equatable {
+    public var box: StageRect
+    public var own: StageRect
+
+    public init(box: StageRect, own: StageRect) {
+        self.box = box
+        self.own = own
+    }
+
+    /// The host's desktop once Ferry's displays are gone.
+    public var withoutFerry: HostDesktop { HostDesktop(box: own, own: own) }
+
+    /// The part of the box's top (and bottom) edge that the host's own
+    /// displays span, in percent of the edge.
+    public var acrossPercent: ClosedRange<Double> { Self.percent(own.x, own.width, of: box.x, box.width) }
+    /// The same for the left (and right) edge, from the top.
+    public var downPercent: ClosedRange<Double> { Self.percent(own.y, own.height, of: box.y, box.height) }
+
+    private static func percent(_ start: Double, _ length: Double, of origin: Double, _ whole: Double) -> ClosedRange<Double> {
+        guard whole > 0 else { return 0...100 }
+        func rounded(_ value: Double) -> Double { (min(max(value, 0), 100) * 100).rounded() / 100 }
+        let from = rounded((start - origin) / whole * 100)
+        return from...max(from, rounded((start + length - origin) / whole * 100))
+    }
+}
+
+public struct AppIcon: Codable {
+    public var pid: Int32
+    public var png: Data
+    public init(pid: Int32, png: Data) {
+        self.pid = pid
+        self.png = png
+    }
+}
+
+/// One window currently visible on the stage.
+public struct StageWindow: Codable, Equatable {
+    public var id: UInt32
+    public var pid: Int32
+    /// Window server level: 0 for ordinary windows, higher for menus, panels
+    /// and other things that float above them.
+    public var layer: Int
+    public var frame: StageRect
+    public var title: String
+    public var app: String
+    /// True for a window the client fetched, as opposed to one that its app
+    /// opened on the stage by itself (a dialog, a menu, a second window).
+    public var pulled: Bool?
+    /// Where a fetched window's close button is, measured from the window's
+    /// top-left corner. The client can give a click there another meaning.
+    public var closeButton: StageRect?
+    /// Set on the small window that macOS 27 lays over the three title bar
+    /// buttons of a window whose display is being captured: the ID of the
+    /// window underneath. In the picture it is a grey capsule with a
+    /// "being shared" sign where the red, yellow and green buttons were. A
+    /// client shows no window of its own for it: it is part of the picture
+    /// of the window underneath.
+    public var controlsOf: UInt32?
+
+    public init(id: UInt32, pid: Int32, layer: Int, frame: StageRect, title: String, app: String,
+                pulled: Bool? = nil, closeButton: StageRect? = nil, controlsOf: UInt32? = nil) {
+        self.id = id
+        self.pid = pid
+        self.layer = layer
+        self.frame = frame
+        self.title = title
+        self.app = app
+        self.pulled = pulled
+        self.closeButton = closeButton
+        self.controlsOf = controlsOf
+    }
+}
+
+/// Finds the windows that hold another window's title bar buttons.
+public enum TitleBarControls {
+    /// Nothing larger than this is taken for a set of three buttons.
+    static let largest = CGSize(width: 120, height: 40)
+    /// How far from the window's top-left corner the buttons can begin.
+    static let reach = 60.0
+
+    /// Marks, in a layout given front to back, each small window that lies
+    /// over the top-left corner of a larger window of the same app right
+    /// behind it.
+    public static func mark(_ windows: inout [StageWindow]) {
+        for index in windows.indices {
+            let small = windows[index]
+            guard small.layer == 0, small.pulled != true,
+                  small.frame.width <= largest.width, small.frame.height <= largest.height else { continue }
+            let owner = windows[(index + 1)...].first { candidate in
+                candidate.pid == small.pid && candidate.layer == 0
+                    && (candidate.frame.width > largest.width || candidate.frame.height > largest.height)
+                    && candidate.frame.cgRect.contains(small.frame.cgRect)
+            }
+            guard let owner, small.frame.x - owner.frame.x <= reach, small.frame.y - owner.frame.y <= reach else { continue }
+            windows[index].controlsOf = owner.id
+        }
+    }
+}
+
+/// Where every stage window is, front to back, at the moment a picture was
+/// captured. The client cuts each window out of that picture.
+public struct Geometry: Codable, Equatable {
+    /// The picture this layout belongs to: apply it together with the video
+    /// frame carrying this sequence number.
+    public var frameSeq: UInt32
+    public var windows: [StageWindow]
+    /// Windows that were brought over and have since been minimized on the
+    /// host. They are not on the stage, but they are not gone either.
+    public var minimized: [UInt32]
+
+    public init(frameSeq: UInt32, windows: [StageWindow], minimized: [UInt32]) {
+        self.frameSeq = frameSeq
+        self.windows = windows
+        self.minimized = minimized
+    }
+}
+
+/// What is on the stage, without reference to a picture.
+public struct StageLayout: Equatable {
+    public var windows: [StageWindow]
+    public var minimized: [UInt32]
+
+    public init(windows: [StageWindow], minimized: [UInt32]) {
+        self.windows = windows
+        self.minimized = minimized
+    }
+}
+
+public struct CursorShape: Codable {
+    public var id: UInt32
+    public var png: Data
+    /// Size in points.
+    public var width: Double
+    public var height: Double
+    public var hotX: Double
+    public var hotY: Double
+
+    public init(id: UInt32, png: Data, width: Double, height: Double, hotX: Double, hotY: Double) {
+        self.id = id
+        self.png = png
+        self.width = width
+        self.height = height
+        self.hotX = hotX
+        self.hotY = hotY
+    }
+}
+
+/// One entry of a remote app's menu bar or of one of its menus.
+public struct MenuEntry: Codable, Equatable {
+    public var title: String
+    public var enabled: Bool
+    /// The check mark or other mark shown beside the title, if any.
+    public var mark: String?
+    /// Keyboard shortcut: the key, and which modifiers go with it
+    /// (`NSEvent.ModifierFlags` raw value).
+    public var key: String?
+    public var modifiers: UInt
+    public var separator: Bool
+    /// Nil for an ordinary item; the submenu's entries otherwise.
+    public var children: [MenuEntry]?
+
+    public init(title: String, enabled: Bool, mark: String?, key: String?, modifiers: UInt,
+                separator: Bool, children: [MenuEntry]?) {
+        self.title = title
+        self.enabled = enabled
+        self.mark = mark
+        self.key = key
+        self.modifiers = modifiers
+        self.separator = separator
+        self.children = children
+    }
+}
+
+/// The menu bar of one app on the host, without the Apple menu.
+public struct MenuBar: Codable, Equatable {
+    public var pid: Int32
+    public var app: String
+    public var menus: [MenuEntry]
+
+    public init(pid: Int32, app: String, menus: [MenuEntry]) {
+        self.pid = pid
+        self.app = app
+        self.menus = menus
+    }
+}
+
+/// The outline of a window, in one of two forms.
+///
+/// For an ordinary window, how opaque it is around its four corners:
+/// `alpha` is a square of `side` x `side` bytes, one per pixel, 0 transparent
+/// to 255 opaque. Its four quadrants are the window's four corners; the row
+/// and column through the middle stand for the straight edges and stretch to
+/// whatever size the window has. This form stays right while the window is
+/// resized.
+///
+/// For a window that is not a rounded rectangle (a menu, whose window is much
+/// larger than what it shows; a popover with its arrow), how opaque every
+/// pixel is: `mask` holds `maskWidth` x `maskHeight` bytes, zlib-compressed.
+public struct WindowShape: Codable, Equatable {
+    public var windowID: UInt32
+    public var side: Int
+    public var scale: Double
+    public var alpha: Data
+    public var maskWidth: Int?
+    public var maskHeight: Int?
+    public var mask: Data?
+
+    public init(windowID: UInt32, side: Int, scale: Double, alpha: Data,
+                maskWidth: Int? = nil, maskHeight: Int? = nil, mask: Data? = nil) {
+        self.windowID = windowID
+        self.side = side
+        self.scale = scale
+        self.alpha = alpha
+        self.maskWidth = maskWidth
+        self.maskHeight = maskHeight
+        self.mask = mask
+    }
+}
+
+/// The host's virtual microphone, which plays what the client records to
+/// the apps on the host, and who is recording from it.
+public struct MicrophoneState: Codable, Equatable {
+    /// The device's name on the host; nil when the host has none.
+    public var device: String?
+    /// The apps recording from it right now, by name.
+    public var recording: [String]
+
+    public init(device: String?, recording: [String]) {
+        self.device = device
+        self.recording = recording
+    }
+
+    /// Some app on the host is listening.
+    public var inUse: Bool { device != nil && !recording.isEmpty }
+}
+
+public enum HostMessage: Codable {
+    case welcome(Welcome)
+    /// Sent after `welcome` and whenever it changes, to clients of version 5
+    /// and up. While an app records, the client sends its microphone's sound.
+    case microphone(MicrophoneState)
+    case stage(StageInfo)
+    case stageClosed
+    case windowList(windows: [WindowInfo], icons: [AppIcon])
+    case pulled(windowID: UInt32, ok: Bool, message: String?)
+    /// The answer to `place`: the rectangle the window took, which is not
+    /// the one asked for when its app has a smallest or largest size. Nil
+    /// when the window is gone.
+    case placed(windowID: UInt32, frame: StageRect?)
+    case preview(WindowPreview)
+    /// The answer to `requestAppIcon`.
+    case appIcon(AppIcon)
+    /// The shape of the host's desktop, for a client that asked to watch it.
+    case desktop(HostDesktop)
+    case geometry(Geometry)
+    /// A cursor image the client has not seen yet; it also becomes current.
+    case cursor(CursorShape)
+    /// Switch to a cursor image sent earlier.
+    case cursorID(UInt32)
+    case cursorVisible(Bool)
+    case clipboard(ClipboardContent)
+    case menus(MenuBar)
+    case shape(WindowShape)
+    case pong(id: UInt32, clientTime: Double, hostTime: Double)
+    case notice(String)
+    /// The last message of a session the host ends on purpose, saying why,
+    /// so that the client does not come straight back and take the Mac from
+    /// whoever has it now. Sent to clients of protocol 4 and later.
+    case goodbye(Farewell)
+}
+
+public enum Farewell: String, Codable {
+    /// Another client connected; the host serves one at a time.
+    case replaced
+    /// Ferry Host is quitting.
+    case quitting
+}

@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "对方 Mac 上的应用录音时，Ferry 会将这台 Mac 的麦克风音频发送给它。";
+"NSLocalNetworkUsageDescription" = "Ferry 会连接同一网络中另一台 Mac 上的 Ferry Host，将其窗口显示在这里。";

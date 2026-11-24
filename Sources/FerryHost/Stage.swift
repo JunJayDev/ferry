@@ -1,0 +1,397 @@
+import AppKit
+import FerryKit
+import FerryPrivate
+
+/// The virtual display that ferried windows live on.
+///
+/// A window is moved here when the client pulls it. The stage has nothing else
+/// on it, so nothing can cover the window, and it can be as large as the
+/// client's screen however small the host's real screen is.
+final class Stage {
+    /// Nil once the stage has been taken down.
+    private var display: CGVirtualDisplay?
+    /// See `Stage.create`: a display that exists only to take the brunt of a
+    /// system fault.
+    private var decoy: CGVirtualDisplay?
+    let displayID: CGDirectDisplayID
+    let scale: Double
+    let refreshRate: Double
+    /// Full size in points.
+    private(set) var size: CGSize = .zero
+    /// The area windows may occupy, in stage points (top-left origin).
+    private(set) var visible: CGRect = .zero
+
+    /// Top-left corner of the stage in the global coordinate space events and
+    /// accessibility use.
+    var origin: CGPoint { CGDisplayBounds(displayID).origin }
+    var bounds: CGRect { CGDisplayBounds(displayID) }
+    var pixelWidth: Int { Int((size.width * scale).rounded()) }
+    var pixelHeight: Int { Int((size.height * scale).rounded()) }
+
+    var screen: NSScreen? {
+        NSScreen.screens.first {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+        }
+    }
+
+    private init(display: CGVirtualDisplay, decoy: CGVirtualDisplay?, scale: Double, refreshRate: Double) {
+        self.display = display
+        self.decoy = decoy
+        self.displayID = display.displayID
+        self.scale = scale
+        self.refreshRate = refreshRate
+    }
+
+    /// Room left above the requested size for the stage's own menu bar. The
+    /// real height is measured after the display comes up.
+    private static let chromeAllowance = 120.0
+    private static let menuBarGuess = 30.0
+    private static let companyDefaultsKey = "stageCompany"
+    /// What versions that knew only one use for the decoy remembered.
+    private static let decoyDefaultsKey = "stageNeedsDecoy"
+
+    /// Whether the stage is the only display Ferry makes, or is made after
+    /// or before a small unused one, the decoy.
+    enum Company: String, CaseIterable {
+        case alone, afterDecoy, beforeDecoy
+    }
+
+    /// Creates a stage whose usable area is exactly `visibleSize` points, and
+    /// proves that capturing it returns its own contents.
+    /// Must be called on the main thread; `completion` runs there too.
+    ///
+    /// About the decoy. On a Mac whose displays are mirrored (for example a
+    /// virtual screen mirrored to an iPad through Sidecar), the system's
+    /// capture stream for one of the virtual displays created afterwards
+    /// delivers the mirrored main display instead of that display. Which one
+    /// is not fixed. For weeks it was the first: a stage made alone got the
+    /// main display's picture, a stage made after a decoy its own. On
+    /// 2026-11-24, after the iPad had been connected anew, it was the second:
+    /// the stage made after a decoy got the main display's picture, and the
+    /// decoy's stream showed the decoy. Waiting, arranging the displays again
+    /// and every kind of capture filter gave the same wrong picture.
+    ///
+    /// So nothing is assumed. The stage is always checked with `StageCheck`,
+    /// and one that fails is taken down and built again in the next company,
+    /// until one passes. What passed is remembered and tried first next time.
+    static func create(visibleSize: CGSize, scale: Double, refreshRate: Double,
+                       completion: @escaping (Stage?) -> Void) {
+        var online: UInt32 = 0, active: UInt32 = 0
+        CGGetOnlineDisplayList(0, nil, &online)
+        CGGetActiveDisplayList(0, nil, &active)
+        let mirroring = online > active
+        let defaults = UserDefaults.standard
+        var order: [Company] = mirroring ? [.afterDecoy, .alone, .beforeDecoy] : [.alone, .afterDecoy, .beforeDecoy]
+        let remembered = defaults.string(forKey: companyDefaultsKey).flatMap(Company.init)
+            ?? (defaults.bool(forKey: decoyDefaultsKey) ? .afterDecoy : nil)
+        if let remembered {
+            order.removeAll { $0 == remembered }
+            order.insert(remembered, at: 0)
+        }
+        build(visibleSize: visibleSize, scale: scale, refreshRate: refreshRate, order: order, completion: completion)
+    }
+
+    /// The mode every display is in right now.
+    private static func currentModes() -> [CGDirectDisplayID: CGDisplayMode] {
+        var count: UInt32 = 0
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        CGGetOnlineDisplayList(16, &ids, &count)
+        var modes: [CGDirectDisplayID: CGDisplayMode] = [:]
+        for id in ids.prefix(Int(count)) {
+            modes[id] = CGDisplayCopyDisplayMode(id)
+        }
+        return modes
+    }
+
+    /// Adding a display makes the system renegotiate the others, and a
+    /// display that mirrors another (an iPad on Sidecar) can come out of that
+    /// at a lower resolution than it had. Put every display back into the
+    /// mode it was in before the stage appeared.
+    private static func restore(_ before: [CGDirectDisplayID: CGDisplayMode]) {
+        for (id, wanted) in before {
+            guard CGDisplayIsOnline(id) != 0, let now = CGDisplayCopyDisplayMode(id),
+                  now.pixelWidth != wanted.pixelWidth || now.pixelHeight != wanted.pixelHeight
+                    || now.width != wanted.width || now.height != wanted.height else { continue }
+            let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
+            let all = (CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode]) ?? []
+            let match = all.first {
+                $0.pixelWidth == wanted.pixelWidth && $0.pixelHeight == wanted.pixelHeight
+                    && $0.width == wanted.width && $0.height == wanted.height
+                    && abs($0.refreshRate - wanted.refreshRate) < 1
+            } ?? all.first {
+                $0.pixelWidth == wanted.pixelWidth && $0.pixelHeight == wanted.pixelHeight
+                    && $0.width == wanted.width && $0.height == wanted.height
+            }
+            guard let match else {
+                Log.info("stage: display \(id) went from \(wanted.pixelWidth)x\(wanted.pixelHeight) to \(now.pixelWidth)x\(now.pixelHeight) and no longer offers the old mode (\(all.count) modes)")
+                continue
+            }
+            let result = CGDisplaySetDisplayMode(id, match, nil)
+            Log.info("stage: display \(id) went from \(wanted.pixelWidth)x\(wanted.pixelHeight) to \(now.pixelWidth)x\(now.pixelHeight); set back, result \(result.rawValue)")
+        }
+    }
+
+    /// Builds the stage in the first company of `order`; if capturing it
+    /// then returns something else, in the next.
+    private static func build(visibleSize: CGSize, scale: Double, refreshRate: Double, order: [Company],
+                              completion: @escaping (Stage?) -> Void) {
+        guard let company = order.first else {
+            Log.error("stage: capturing the stage returns another display, whatever it is made with")
+            return completion(nil)
+        }
+        let modesBefore = currentModes()
+        let decoy = company == .afterDecoy ? makeDecoy() : nil
+        // Creation order is what matters, so let a decoy register first.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (decoy == nil ? 0 : 0.3)) {
+            let factor = scale >= 2 ? 2.0 : 1.0
+            let descriptor = makeDescriptor(
+                name: "Ferry Stage", product: 1,
+                points: CGSize(width: visibleSize.width, height: visibleSize.height + menuBarGuess),
+                pixels: CGSize(width: visibleSize.width * factor,
+                               height: (visibleSize.height + chromeAllowance) * factor))
+            descriptor.terminationHandler = { _, _ in
+                Log.info("stage: display terminated by the system")
+            }
+            guard let display = CGVirtualDisplay(descriptor: descriptor), display.displayID != 0 else {
+                Log.error("stage: CGVirtualDisplay could not be created")
+                return completion(nil)
+            }
+            let stage = Stage(display: display, decoy: decoy, scale: factor, refreshRate: refreshRate)
+
+            let wanted = CGSize(width: visibleSize.width, height: visibleSize.height + menuBarGuess)
+            stage.apply(size: wanted) { ok in
+                guard ok else {
+                    stage.destroy()
+                    return completion(nil)
+                }
+                if company == .beforeDecoy { stage.decoy = makeDecoy() }
+                Log.info("stage: created display \(stage.displayID), \(company.rawValue)\(stage.decoy.map { " \($0.displayID)" } ?? "")")
+                DispatchQueue.main.asyncAfter(deadline: .now() + (company == .beforeDecoy ? 0.3 : 0)) {
+                    stage.arrange()
+                    // The arrangement change and the menu bar take a moment to settle.
+                    stage.settle(visibleHeight: visibleSize.height, attempts: 3) {
+                        restore(modesBefore)
+                        Log.info("stage: size \(stage.size), visible \(stage.visible), origin \(stage.origin)")
+                        stage.reportHeldBack()
+                        StageCheck.run(stage: stage) { captured in
+                            if captured {
+                                Log.info("stage: ready, capture verified")
+                                UserDefaults.standard.set(company.rawValue, forKey: companyDefaultsKey)
+                                return completion(stage)
+                            }
+                            stage.destroy()
+                            Log.info("stage: capture returned another display with the stage \(company.rawValue)")
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                                build(visibleSize: visibleSize, scale: scale, refreshRate: refreshRate,
+                                      order: Array(order.dropFirst()), completion: completion)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// How both displays are described to the system: `points` of desktop at
+    /// about 109 points per inch, the density of Apple's own displays, with
+    /// sRGB primaries.
+    ///
+    /// The description matters. macOS 27 takes some newly connected displays
+    /// for a television: it keeps them out of the desktop and puts up a
+    /// dialog, "What do you want to show on …?". A display of 640x400 pixels
+    /// on 150x94 mm got that treatment every time; one described as below
+    /// never did.
+    private static func makeDescriptor(name: String, product: UInt32, points: CGSize,
+                                   pixels: CGSize) -> CGVirtualDisplayDescriptor {
+        let descriptor = CGVirtualDisplayDescriptor()
+        descriptor.queue = DispatchQueue.main
+        descriptor.name = name
+        descriptor.maxPixelsWide = UInt32(pixels.width)
+        descriptor.maxPixelsHigh = UInt32(pixels.height)
+        descriptor.sizeInMillimeters = CGSize(width: points.width / 109 * 25.4, height: points.height / 109 * 25.4)
+        descriptor.vendorID = vendorID
+        descriptor.productID = product
+        descriptor.serialNum = 1
+        descriptor.redPrimary = CGPoint(x: 0.64, y: 0.33)
+        descriptor.greenPrimary = CGPoint(x: 0.30, y: 0.60)
+        descriptor.bluePrimary = CGPoint(x: 0.15, y: 0.06)
+        descriptor.whitePoint = CGPoint(x: 0.3127, y: 0.3290)
+        return descriptor
+    }
+
+    private static func makeDecoy() -> CGVirtualDisplay? {
+        let points = CGSize(width: 1280, height: 720)
+        let descriptor = makeDescriptor(name: "Ferry (unused)", product: 2, points: points,
+                                    pixels: CGSize(width: points.width * 2, height: points.height * 2))
+        guard let display = CGVirtualDisplay(descriptor: descriptor), display.displayID != 0 else { return nil }
+        let settings = CGVirtualDisplaySettings()
+        settings.hiDPI = 1
+        settings.modes = [CGVirtualDisplayMode(width: UInt(points.width), height: UInt(points.height), refreshRate: 60)]
+        _ = display.apply(settings)
+        return display
+    }
+
+    /// A display the system took for a television is not part of the desktop:
+    /// it is not online. Say so in the log, because the system is then also
+    /// showing its dialog on the main display.
+    private func reportHeldBack() {
+        for (name, id) in [("stage", displayID), ("decoy", decoy?.displayID ?? 0)] where id != 0 {
+            if CGDisplayIsOnline(id) == 0 {
+                Log.error("stage: the system is holding the \(name) display back and asking the user what to show on it")
+            }
+        }
+    }
+
+    /// Removes the decoy and keeps the stage.
+    func dropDecoy() {
+        guard decoy != nil else { return }
+        decoy = nil
+        Log.info("stage: decoy removed")
+    }
+
+    /// Removes the display from the system. Anything still on it is moved to
+    /// another display by macOS.
+    func destroy() {
+        guard display != nil else { return }
+        display = nil
+        decoy = nil
+        Log.info("stage: display \(displayID) removed")
+    }
+
+    /// Switches the display to a single mode of `size` points and waits for it.
+    private func apply(size: CGSize, completion: @escaping (Bool) -> Void) {
+        let settings = CGVirtualDisplaySettings()
+        settings.hiDPI = scale >= 2 ? 1 : 0
+        settings.modes = [CGVirtualDisplayMode(width: UInt(size.width), height: UInt(size.height),
+                                                refreshRate: refreshRate)]
+        guard let display, display.apply(settings) else {
+            Log.error("stage: applySettings failed for \(size)")
+            return completion(false)
+        }
+        let deadline = Date().addingTimeInterval(4)
+        func poll() {
+            let online = CGDisplayIsOnline(displayID) != 0
+            let mode = CGDisplayCopyDisplayMode(displayID)
+            let matches = mode.map { Double($0.width) == size.width && Double($0.height) == size.height } ?? false
+            if online, matches, self.screen != nil {
+                self.size = size
+                if let mode {
+                    Log.info("stage: mode \(mode.width)x\(mode.height) points, \(mode.pixelWidth)x\(mode.pixelHeight) pixels, \(mode.refreshRate) Hz")
+                }
+                return completion(true)
+            }
+            if Date() > deadline {
+                Log.error("stage: display did not reach \(size); online \(online), mode \(mode.map { "\($0.width)x\($0.height) px \($0.pixelWidth)x\($0.pixelHeight)" } ?? "none"), screen \(self.screen != nil)")
+                return completion(false)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: poll)
+        }
+        poll()
+    }
+
+    /// Keeps the stage out of any mirror set and parks it past the bottom-right
+    /// corner of the real displays, touching them along a single point of
+    /// edge. Someone using the host's own screen therefore cannot slide the
+    /// pointer or drag a window onto the stage by accident. The decoy goes
+    /// past the stage the same way.
+    private func arrange() {
+        var count: UInt32 = 0
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        CGGetOnlineDisplayList(16, &ids, &count)
+        let ours: Set<CGDirectDisplayID> = [displayID, decoy?.displayID ?? displayID]
+        let real = ids.prefix(Int(count)).filter { !ours.contains($0) }.map { CGDisplayBounds($0) }
+        guard let anchor = real.max(by: { $0.maxX < $1.maxX }) else { return }
+        let target = CGPoint(x: anchor.maxX, y: anchor.maxY - 1)
+        let mirrored = CGDisplayIsInMirrorSet(displayID) != 0
+        let current = CGDisplayBounds(displayID).origin
+        let decoyTarget = CGPoint(x: target.x + size.width, y: target.y + size.height - 1)
+        let decoyPlaced = decoy.map { CGDisplayBounds($0.displayID).origin == decoyTarget } ?? true
+        guard mirrored || current != target || !decoyPlaced else { return }
+
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success, let config else { return }
+        CGConfigureDisplayMirrorOfDisplay(config, displayID, kCGNullDirectDisplay)
+        CGConfigureDisplayOrigin(config, displayID, Int32(target.x), Int32(target.y))
+        if let decoy {
+            CGConfigureDisplayMirrorOfDisplay(config, decoy.displayID, kCGNullDirectDisplay)
+            CGConfigureDisplayOrigin(config, decoy.displayID, Int32(decoyTarget.x), Int32(decoyTarget.y))
+        }
+        let result = CGCompleteDisplayConfiguration(config, .forSession)
+        Log.info("stage: arranged at \(target) (was \(current), mirrored \(mirrored)), result \(result.rawValue), now \(CGDisplayBounds(displayID).origin)")
+    }
+
+    /// Measures the usable area and, if the menu bar is not the guessed height,
+    /// resizes the display so the usable area comes out exactly as requested.
+    private func settle(visibleHeight: Double, attempts: Int, completion: @escaping () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            self.measure()
+            let error = self.visible.height - visibleHeight
+            guard abs(error) >= 1, attempts > 0 else { return completion() }
+            let corrected = CGSize(width: self.size.width, height: self.size.height - error)
+            Log.info("stage: usable height \(self.visible.height), want \(visibleHeight); resizing to \(corrected)")
+            self.apply(size: corrected) { _ in
+                self.arrange()
+                self.settle(visibleHeight: visibleHeight, attempts: attempts - 1, completion: completion)
+            }
+        }
+    }
+
+    private func measure() {
+        guard let screen else {
+            visible = CGRect(origin: .zero, size: size)
+            return
+        }
+        let frame = screen.frame
+        let usable = screen.visibleFrame
+        visible = CGRect(x: usable.minX - frame.minX, y: frame.maxY - usable.maxY,
+                         width: usable.width, height: usable.height)
+    }
+
+    /// How many points of the stage's bottom edge the pointer stays out of.
+    /// A pointer pushed against a display's bottom edge calls the Dock over
+    /// to that display; see `DockKeeper`.
+    var pointerMargin = 0.0
+
+    /// Converts a stage point to the global space events and accessibility
+    /// use, kept inside the stage so a stray coordinate cannot land on a real
+    /// display.
+    func global(_ point: CGPoint) -> CGPoint {
+        let o = origin
+        return CGPoint(x: o.x + min(max(point.x, 0), size.width - 1),
+                       y: o.y + min(max(point.y, 0), size.height - 1 - pointerMargin))
+    }
+
+    /// The vendor number Ferry's displays carry: how they are told from the
+    /// Mac's own.
+    static let vendorID: UInt32 = 0xF3E1
+
+    /// The box around all displays, and around those that are not Ferry's.
+    static func desktop() -> HostDesktop {
+        var count: UInt32 = 0
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        CGGetActiveDisplayList(16, &ids, &count)
+        var box = CGRect.null, own = CGRect.null
+        for id in ids.prefix(Int(count)) {
+            let bounds = CGDisplayBounds(id)
+            box = box.union(bounds)
+            if CGDisplayVendorNumber(id) != vendorID { own = own.union(bounds) }
+        }
+        if own.isNull { own = box }
+        return HostDesktop(box: StageRect(box), own: StageRect(own))
+    }
+
+    static func describeDisplays() -> String {
+        var count: UInt32 = 0
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        CGGetOnlineDisplayList(16, &ids, &count)
+        return ids.prefix(Int(count)).map { id in
+            let b = CGDisplayBounds(id)
+            let mode = CGDisplayCopyDisplayMode(id)
+            let px = mode.map { "\($0.pixelWidth)x\($0.pixelHeight)px" } ?? "?"
+            let flags = [CGDisplayIsMain(id) != 0 ? "main" : nil,
+                         CGDisplayIsInMirrorSet(id) != 0 ? "mirror(of \(CGDisplayMirrorsDisplay(id)))" : nil,
+                         CGDisplayIsBuiltin(id) != 0 ? "builtin" : nil].compactMap { $0 }.joined(separator: ",")
+            return "\(id): \(Int(b.minX)),\(Int(b.minY)) \(Int(b.width))x\(Int(b.height)) \(px) [\(flags)]"
+        }.joined(separator: " | ")
+    }
+}

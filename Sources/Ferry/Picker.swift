@@ -1,0 +1,1033 @@
+import AppKit
+import FerryClientKit
+import FerryKit
+import SwiftUI
+
+/// What the window list shows.
+final class PickerModel: ObservableObject {
+    enum Status: Equatable {
+        /// No host chosen yet: the Macs to choose from.
+        case choosing
+        case connecting
+        case ready
+        case failed(String)
+        /// Another device connected to the host and has this Mac's place.
+        case replaced
+        case pairing(Pairing)
+    }
+
+    enum Pairing: Equatable {
+        /// Reaching the host's pairing port.
+        case contacting(String)
+        /// The number both Macs show, for the host's user to compare.
+        case confirming(code: String, host: String)
+    }
+
+    @Published var status: Status = .connecting
+    @Published var hostName = ""
+    @Published var address = ""
+    @Published var windows: [WindowInfo] = []
+    @Published var icons: [Int32: NSImage] = [:]
+    /// Small pictures of the windows, by their ID on the other Mac.
+    @Published var previews: [UInt32: NSImage] = [:]
+    @Published var search = ""
+    @Published var notice: String?
+    @Published var pulling: UInt32?
+    /// Ferry Hosts on this network, and which of them this Mac is paired with.
+    @Published var hosts: [DiscoveredHost] = []
+    @Published var pairedIDs: Set<String> = []
+    /// Still in the first seconds of looking for them.
+    @Published var searching = true
+    /// The system does not let Ferry look on the local network.
+    @Published var localNetworkDenied = false
+    /// What Tailscale on this Mac says (nil: not asked yet), and the Macs
+    /// on it that run Ferry Host: the way to a Mac on another network.
+    @Published var tailscale: TailscaleStatus?
+    @Published var tailscaleHosts: [DiscoveredHost] = []
+    @Published var checkingTailscale = false
+    /// Tailscale here is the app, which a click can open.
+    @Published var tailscaleHasApp = true
+    /// The connected Mac can also be reached when this one is elsewhere.
+    @Published var reachableFromAnywhere = false
+    /// The explanation of that is open.
+    @Published var showingAway = false
+    /// The rows under the list of Macs that are open: typing an address,
+    /// and the way to a Mac on another network.
+    @Published var showingAddress = false
+    @Published var showingTailscale = false
+    /// The "?" popovers.
+    @Published var showingHelp = false
+    @Published var showingTailscaleHelp = false
+
+    /// What the list says about this Mac's microphone, which apps on the
+    /// other Mac can record from.
+    enum MicrophoneNote: Equatable {
+        /// These apps are hearing it now.
+        case inUse([String])
+        /// These apps want it, and Ferry may not record.
+        case denied([String])
+        /// It would not open.
+        case failed(String)
+    }
+    @Published var microphone: MicrophoneNote?
+
+    var onPull: ((WindowInfo) -> Void)?
+    var onRelease: ((WindowInfo) -> Void)?
+    var onConnect: ((String) -> Void)?
+    var onChoose: ((DiscoveredHost) -> Void)?
+    var onPair: ((String) -> Void)?
+    var onCancelPairing: (() -> Void)?
+    /// Opens the Tailscale app, or the page to get it from.
+    var onOpenTailscale: (() -> Void)?
+    var onCheckTailscale: (() -> Void)?
+    /// Opens System Settings at Privacy > Microphone.
+    var onOpenMicrophoneSettings: (() -> Void)?
+    /// Opens System Settings at Privacy > Local Network.
+    var onOpenLocalNetworkSettings: (() -> Void)?
+    /// Looks for hosts on this network again.
+    var onSearchAgain: (() -> Void)?
+    /// Opens a page of Ferry's website.
+    var onOpenWebsite: ((URL) -> Void)?
+
+    /// What the part of the list for this network shows.
+    var nearby: HostSearch.Nearby {
+        HostSearch.nearby(found: hosts.count, searching: searching, localNetworkDenied: localNetworkDenied)
+    }
+
+    /// Whether this Mac has paired with a host before: then the one it
+    /// looks for is that one, not a new one.
+    var guide: HostSearch.Guide {
+        HostSearch.guide(found: hosts.count, reachable: tailscaleHosts.count, paired: !pairedIDs.isEmpty,
+                         searching: searching, localNetworkDenied: localNetworkDenied)
+    }
+
+    /// One card per Mac, found on this network, over Tailscale, or both.
+    struct HostCard: Identifiable {
+        let host: DiscoveredHost
+        var nearby: Bool
+        var overTailscale: Bool
+        var id: String { host.id }
+    }
+
+    /// A Mac on this network that Tailscale also reaches says both: that is
+    /// what tells it can be reached from elsewhere.
+    var hostCards: [HostCard] {
+        var cards = hosts.map { HostCard(host: $0, nearby: true, overTailscale: false) }
+        for host in tailscaleHosts {
+            if let index = cards.firstIndex(where: { $0.id == host.id }) {
+                cards[index].overTailscale = true
+            } else {
+                cards.append(HostCard(host: host, nearby: false, overTailscale: true))
+            }
+        }
+        return cards
+    }
+
+    /// The windows the search lets through, in the order of their apps'
+    /// names, each app's windows together.
+    var shownWindows: [WindowInfo] {
+        let needle = search.trimmingCharacters(in: .whitespaces).lowercased()
+        let shown = needle.isEmpty ? windows : windows.filter {
+            $0.app.lowercased().contains(needle) || $0.title.lowercased().contains(needle)
+        }
+        var order: [Int32] = []
+        var byApp: [Int32: [WindowInfo]] = [:]
+        for window in shown {
+            if byApp[window.pid] == nil { order.append(window.pid) }
+            byApp[window.pid, default: []].append(window)
+        }
+        return order
+            .sorted { (byApp[$0]?.first?.app ?? "").localizedCaseInsensitiveCompare(byApp[$1]?.first?.app ?? "") == .orderedAscending }
+            .flatMap { byApp[$0] ?? [] }
+    }
+}
+
+struct PickerView: View {
+    @ObservedObject var model: PickerModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            switch model.status {
+            case .ready:
+                WindowList(model: model)
+            case .choosing, .failed:
+                Chooser(model: model)
+            case .connecting:
+                WaitingScreen(title: L("正在连接到 \(target)…", "Connecting to \(target)…"))
+            case .replaced:
+                replacedView
+            case .pairing(let pairing):
+                pairingView(pairing)
+            }
+            if let banner = microphoneBanner {
+                banner
+            }
+            if showsFooter {
+                footer
+            }
+        }
+        .frame(minWidth: 440, minHeight: 460)
+        .windowGround()
+    }
+
+    /// The host's name once it said it, its address until then.
+    private var target: String { model.hostName.isEmpty ? model.address : model.hostName }
+
+    /// Said when an app on the other Mac wants the microphone and does not
+    /// get it, with what to do.
+    private var microphoneBanner: AnyView? {
+        let content: AnyView
+        switch model.microphone {
+        case .denied(let apps):
+            let who = apps.isEmpty ? L("另一台 Mac 上的某个 App", "An app on the other Mac") : apps.map { L("「\($0)」", "“\($0)”") }.joined(separator: L("、", ", "))
+            content = AnyView(HStack(spacing: 12) {
+                SymbolTile("mic.slash", tint: MacLook.warning, side: 30)
+                Text(L("\(who) 请求使用这台 Mac 的麦克风，但 Ferry 没有麦克风权限。", "\(who) requested this Mac's microphone, but Ferry does not have Microphone permission."))
+                    .font(.system(size: 12))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button(L("打开系统设置", "Open System Settings")) { model.onOpenMicrophoneSettings?() }
+                    .buttonStyle(.secondary)
+                    .help(L("前往“隐私与安全性”→“麦克风”打开 Ferry。", "Turn on Ferry in Privacy & Security → Microphone."))
+            })
+        case .failed(let text):
+            content = AnyView(HStack(spacing: 12) {
+                SymbolTile("mic.slash", tint: MacLook.warning, side: 30)
+                Text(text).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            })
+        case .inUse, nil:
+            return nil
+        }
+        return AnyView(content
+            .padding(12)
+            .cardSurface()
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12))
+    }
+
+    /// The host serves one device at a time, and the newest one wins. Coming
+    /// straight back would take the Mac from whoever just picked it up, so
+    /// this waits to be asked.
+    private var replacedView: some View {
+        let name = target
+        return CenteredScreen {
+            SymbolTile("arrow.left.arrow.right", side: 72)
+        } title: {
+            L("另一台设备已接管 \(name)", "Another Device Took Over \(name)")
+        } line: {
+            L("另一台 Mac 一次只能连接一台设备。待该设备使用完毕后，点击下方按钮即可重新接管。", "The other Mac serves one device at a time. When that device is done, click below to take it back.")
+        } actions: {
+            Button(L("重新接管", "Take Back")) { model.onConnect?(model.address) }
+                .buttonStyle(.prominent)
+                .keyboardShortcut(.defaultAction)
+        }
+    }
+
+    @ViewBuilder private func pairingView(_ pairing: PickerModel.Pairing) -> some View {
+        switch pairing {
+        case .contacting(let host):
+            WaitingScreen(title: L("正在联系 \(host)…", "Contacting \(host)…")) {
+                Button(L("取消", "Cancel")) { model.onCancelPairing?() }
+                    .buttonStyle(.secondary)
+                    .keyboardShortcut(.cancelAction)
+            }
+        case .confirming(let code, let host):
+            CenteredScreen {
+                CodeDigits(code: code)
+            } title: {
+                L("正在与 \(host) 配对", "Pairing with \(host)")
+            } line: {
+                L("请确认 \(host) 显示了相同的数字，然后在 \(host) 上点击“允许”。", "Check that \(host) shows the same number, then click Allow on \(host).")
+            } actions: {
+                HStack(spacing: 12) {
+                    ProgressView().controlSize(.small)
+                    Button(L("取消", "Cancel")) { model.onCancelPairing?() }
+                        .buttonStyle(.secondary)
+                        .keyboardShortcut(.cancelAction)
+                }
+            }
+        }
+    }
+
+    private var showsFooter: Bool {
+        if model.notice != nil { return true }
+        if case .inUse = model.microphone, model.status == .ready { return true }
+        return false
+    }
+
+    /// A short line at the bottom: what the host said, or who is using the
+    /// microphone.
+    private var footer: some View {
+        HStack(spacing: 8) {
+            if let notice = model.notice {
+                Image(systemName: "info.circle.fill").foregroundStyle(MacLook.accent)
+                Text(notice)
+                    .lineLimit(2)
+                    .help(notice)
+            }
+            Spacer(minLength: 8)
+            if case .inUse(let apps) = model.microphone, model.status == .ready {
+                // Modest, like the system's own indicator: who is listening.
+                let names = apps.joined(separator: L("、", ", "))
+                Label {
+                    Text(apps.isEmpty
+                         ? L("另一台 Mac 上的 App 正在使用麦克风", "An app on the other Mac is using this Mac's microphone")
+                         : L("\(names) 正在使用麦克风", "Microphone in use by \(names)"))
+                        .lineLimit(1)
+                } icon: {
+                    Image(systemName: "mic.fill").foregroundStyle(MacLook.warning)
+                }
+                // Whole: the notice beside it gives way instead.
+                .fixedSize()
+                .help(L("另一台 Mac 上的这些 App 正在使用这台 Mac 的麦克风。你可以在 Ferry 菜单中关闭此功能。", "These apps on the other Mac are using this Mac's microphone. You can turn this off in the Ferry menu."))
+            }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 9)
+        .background(MacLook.surface.opacity(0.6))
+        .overlay(alignment: .top) { Rectangle().fill(MacLook.hairline).frame(height: 1) }
+    }
+}
+
+// MARK: - Before a host is chosen
+
+/// Choosing a Mac: the Macs found as large cards, or a pulse while still
+/// looking, or what to do when there are none; below, typing an address
+/// and the way to a Mac on another network, each one quiet row.
+private struct Chooser: View {
+    @ObservedObject var model: PickerModel
+
+    private var failure: String? {
+        if case .failed(let reason) = model.status { return reason }
+        return nil
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                content
+                    .frame(minHeight: geometry.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private var content: some View {
+        VStack(spacing: 0) {
+                header
+                if !model.hostCards.isEmpty {
+                    VStack(spacing: 10) {
+                        ForEach(model.hostCards) { card in
+                            HostCardView(card: card, paired: model.pairedIDs.contains(card.id)) { model.onChoose?(card.host) }
+                        }
+                    }
+                    .padding(.top, 24)
+                }
+                MoreRows(model: model, prominentConnect: failure == nil && model.hostCards.isEmpty == false)
+                    .padding(.top, 24)
+            }
+            .padding(.horizontal, 28)
+            .padding(.vertical, 24)
+            .frame(maxWidth: 520)
+            .frame(maxWidth: .infinity)
+    }
+
+    /// One focal point, one title, at most one line, at most one prominent button.
+    @ViewBuilder private var header: some View {
+        if let failure {
+            Hero {
+                SymbolTile("exclamationmark.triangle.fill", tint: MacLook.warning, side: 64)
+            } title: {
+                L("未连接", "Not Connected")
+            } line: {
+                failure
+            } actions: {
+                HStack(spacing: 10) {
+                    Button(L("重试", "Try Again")) { model.onConnect?(model.address) }
+                        .buttonStyle(.prominent)
+                        .keyboardShortcut(.defaultAction)
+                    Button(L("配对", "Pair")) { model.onPair?(model.address) }
+                        .buttonStyle(.secondary)
+                        .help(L("与该地址的 Mac 配对。", "Pair with the Mac at this address."))
+                }
+            }
+        } else {
+            switch model.guide {
+            case .choose where !model.hostCards.isEmpty:
+                Hero {
+                    AppIconView(side: 72)
+                } title: {
+                    L("选择一台 Mac", "Choose a Mac")
+                } line: {
+                    L("以下是已发现并正在运行 Ferry Host 的 Mac。", "These Macs are running Ferry Host.")
+                }
+            case .choose:
+                Hero {
+                    SearchPulse()
+                        .padding(-24)
+                } title: {
+                    L("正在查找 Mac…", "Looking for Macs…")
+                } line: {
+                    L("另一台 Mac 必须已打开 Ferry Host。", "Ferry Host must be open on the other Mac.")
+                }
+            case .localNetworkDenied:
+                Hero {
+                    SymbolTile("network.slash", tint: MacLook.warning, side: 64)
+                } title: {
+                    L("无本地网络权限", "No Local Network Permission")
+                } line: {
+                    L("没有此权限，Ferry 将无法查找此网络上的 Mac。", "Without this permission, Ferry cannot find Macs on this network.")
+                } actions: {
+                    Button(L("打开系统设置", "Open System Settings")) { model.onOpenLocalNetworkSettings?() }
+                        .buttonStyle(.prominent)
+                        .keyboardShortcut(.defaultAction)
+                        .help(L("前往“隐私与安全性”→“本地网络”打开 Ferry。", "Turn on Ferry in Privacy & Security → Local Network."))
+                }
+            case .install, .notFound:
+                Hero {
+                    SymbolTile("desktopcomputer.trianglebadge.exclamationmark", tint: .secondary, side: 64)
+                } title: {
+                    model.guide == .notFound ? L("未找到已配对的 Mac", "Paired Mac Not Found") : L("未找到 Mac", "No Macs Found")
+                } line: {
+                    model.guide == .notFound
+                        ? L("请检查已配对的 Mac 是否已开机、正在运行 Ferry Host，并处于同一网络。", "Check that your paired Mac is on, running Ferry Host, and on the same network.")
+                        : L("在另一台 Mac 上打开 Ferry Host 后，它会显示在这里。", "Open Ferry Host on the other Mac and it will appear here.")
+                } actions: {
+                    HStack(spacing: 8) {
+                        Button(L("重新查找", "Search Again")) { model.onSearchAgain?() }
+                            .buttonStyle(.prominent)
+                            .keyboardShortcut(.defaultAction)
+                        HelpButton(isPresented: $model.showingHelp) { noneHelp }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var noneHelp: some View {
+        if model.guide == .notFound {
+            HelpLine("power", L("已配对的 Mac 必须保持开机、唤醒状态，并运行 Ferry Host。", "The paired Mac must be on, awake, and running Ferry Host."))
+        } else {
+            HelpLine("arrow.down.circle", L("请在你想使用其窗口的 Mac 上安装并打开 Ferry Host。", "Install and open Ferry Host on the Mac whose windows you want to use."))
+        }
+        HelpLine("wifi", L("两台 Mac 必须位于同一网络。如需连接位于其他网络的 Mac，请使用下方的 Tailscale。", "Both Macs must be on the same network. For a Mac on another network, use Tailscale below."))
+        HelpLine("keyboard", L("你也可以输入另一台 Mac 的主机名（例如 Mac-mini.local）或 IP 地址。", "You can also enter the other Mac's hostname (for example, Mac-mini.local) or IP address."))
+        Button(L("访问 Ferry 支持页面", "Ferry Support")) { model.onOpenWebsite?(Website.support) }
+            .buttonStyle(.plain)
+            .foregroundStyle(MacLook.accent)
+    }
+}
+
+/// One Ferry Host: a large card with its name and what is known of it.
+private struct HostCardView: View {
+    let card: PickerModel.HostCard
+    let paired: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                SymbolTile("desktopcomputer", side: 44)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(card.host.name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    HStack(spacing: 5) {
+                        if paired {
+                            Badge(L("已配对", "Paired"), tint: MacLook.success, symbol: "checkmark")
+                        }
+                        if card.nearby {
+                            Badge(L("本地网络", "Local Network"))
+                        }
+                        if card.overTailscale {
+                            Badge(L("Tailscale", "Tailscale"), tint: .secondary)
+                        }
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .cardSurface(highlighted: hovering)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CardButtonStyle())
+        .help(card.host.address)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// Below the Macs: typing an address, and the way to a Mac on another
+/// network. Each is one row that opens in place.
+private struct MoreRows: View {
+    @ObservedObject var model: PickerModel
+    /// Connect is the screen's one prominent button only when nothing
+    /// else is.
+    let prominentConnect: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 0) {
+            row(symbol: "network", title: L("另一网络上的 Mac（Tailscale）", "Mac on another network (Tailscale)"), open: $model.showingTailscale) {
+                tailscaleSummary
+            }
+            if model.showingTailscale {
+                tailscalePanel
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 14)
+                    .transition(.opacity)
+            }
+            Rectangle().fill(MacLook.hairline).frame(height: 1).padding(.leading, 50)
+            row(symbol: "keyboard", title: L("手动输入地址", "Enter an address manually"), open: $model.showingAddress) {
+                EmptyView()
+            }
+            if model.showingAddress {
+                addressField
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 14)
+                    .transition(.opacity)
+            }
+        }
+        .cardSurface()
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showingAddress)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showingTailscale)
+    }
+
+    private func row<Trailing: View>(symbol: String, title: String, open: Binding<Bool>,
+                                     @ViewBuilder trailing: () -> Trailing) -> some View {
+        Button { open.wrappedValue.toggle() } label: {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(MacLook.accent)
+                    .frame(width: 22)
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 8)
+                trailing()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(open.wrappedValue ? 90 : 0))
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Tailscale's state in a word, beside the row's title.
+    @ViewBuilder private var tailscaleSummary: some View {
+        if model.checkingTailscale && model.tailscale == nil {
+            ProgressView().controlSize(.mini)
+        } else if let summary = tailscaleSummaryText {
+            HStack(spacing: 5) {
+                Circle().fill(summary.on ? MacLook.success : Color.secondary.opacity(0.6)).frame(width: 6, height: 6)
+                Text(summary.text)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private var tailscaleSummaryText: (text: String, on: Bool)? {
+        guard let tailscale = model.tailscale else { return nil }
+        switch tailscale.state {
+        case .notInstalled: return (L("未安装", "Not Installed"), false)
+        case .stopped: return (L("未运行", "Not Running"), false)
+        case .needsLogin: return (L("未登录", "Not Signed In"), false)
+        case .running: return (L("已连接", "Connected"), true)
+        }
+    }
+
+    /// What Tailscale says, and what to do about it: on one line when
+    /// there is no button, on two when there is.
+    private var tailscalePanel: some View {
+        let advice = TailscaleAdvice(model: model)
+        let status = Text(advice?.status ?? L("通过 Tailscale 找到的 Mac 已显示在上方列表中。", "Macs found over Tailscale are listed above."))
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        let controls = HStack(spacing: 8) {
+            if let detail = advice?.detail {
+                HelpButton(isPresented: $model.showingTailscaleHelp) {
+                    HelpLine("network", detail)
+                }
+            }
+            refreshTailscale
+        }
+        return Group {
+            if let button = advice?.button {
+                VStack(alignment: .leading, spacing: 10) {
+                    status
+                    HStack(spacing: 8) {
+                        Button(button) { model.onOpenTailscale?() }
+                            .buttonStyle(.secondary)
+                        Spacer(minLength: 0)
+                        controls
+                    }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    status
+                    Spacer(minLength: 8)
+                    controls
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 34)
+    }
+
+    @ViewBuilder private var refreshTailscale: some View {
+            if model.checkingTailscale {
+                ProgressView().controlSize(.small).frame(width: 24)
+            } else {
+                Button { model.onCheckTailscale?() } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help(L("重新检查 Tailscale", "Check Tailscale Again"))
+            }
+    }
+
+    private var addressField: some View {
+        HStack(spacing: 8) {
+            TextField(L("主机名或 IP 地址", "Hostname or IP address"), text: $model.address)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .padding(.horizontal, 10)
+                .frame(minHeight: 30)
+                .background(MacLook.ground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+                .onSubmit { model.onConnect?(model.address) }
+            if prominentConnect {
+                Button(L("连接", "Connect")) { model.onConnect?(model.address) }
+                    .buttonStyle(.prominent)
+            } else {
+                Button(L("连接", "Connect")) { model.onConnect?(model.address) }
+                    .buttonStyle(.secondary)
+            }
+            Button(L("配对", "Pair")) { model.onPair?(model.address) }
+                .buttonStyle(.secondary)
+                .help(L("与该地址的 Mac 配对。", "Pair with the Mac at this address."))
+        }
+        .padding(.leading, 34)
+    }
+}
+
+/// What to tell the user about Tailscale: its state in a few words, what
+/// to do about it at more length (behind "?"), and the button that helps.
+struct TailscaleAdvice {
+    var status: String
+    var detail: String?
+    var button: String?
+
+    /// Nothing to say once it shows Macs that run Ferry Host.
+    init?(model: PickerModel) {
+        guard let tailscale = model.tailscale else {
+            self.status = L("正在检查这台 Mac 上的 Tailscale…", "Checking Tailscale on this Mac…")
+            return
+        }
+        switch tailscale.state {
+        case .notInstalled:
+            status = L("未安装 Tailscale。借助 Tailscale，Ferry 可以连接位于其他网络的 Mac。", "Tailscale is not installed. Tailscale lets Ferry reach a Mac on another network.")
+            detail = L("当两台 Mac 位于不同网络时，Ferry 会通过 Tailscale 连接。在两台 Mac 上安装 Tailscale 并登录同一账号后，另一台 Mac 就会出现在列表中。", "When both Macs are on different networks, Ferry connects through Tailscale. Install it on both Macs and sign in to the same account, and the other Mac will appear in the list.")
+            button = L("下载 Tailscale", "Download Tailscale")
+        case .stopped:
+            status = L("Tailscale 未在这台 Mac 上运行。", "Tailscale is not running on this Mac.")
+            detail = model.tailscaleHasApp
+                ? L("打开 Tailscale 并连接后，即可访问位于其他网络的 Mac。", "Open Tailscale and connect to reach a Mac on another network.")
+                : L("在“终端”中运行 tailscale up 后，即可访问位于其他网络的 Mac。", "Run \"tailscale up\" in Terminal to reach a Mac on another network.")
+            button = model.tailscaleHasApp ? L("打开 Tailscale", "Open Tailscale") : nil
+        case .needsLogin:
+            status = L("这台 Mac 上的 Tailscale 尚未登录。", "Tailscale is not signed in on this Mac.")
+            detail = model.tailscaleHasApp
+                ? L("登录与另一台 Mac 相同的 Tailscale 账号后，它就会出现在列表中。", "Sign in to the same Tailscale account as the other Mac so it appears in the list.")
+                : L("在“终端”中运行 tailscale up，并登录与另一台 Mac 相同的账号。", "Run \"tailscale up\" in Terminal and sign in to the same account as the other Mac.")
+            button = model.tailscaleHasApp ? L("打开 Tailscale", "Open Tailscale") : nil
+        case .running:
+            if !model.tailscaleHosts.isEmpty { return nil }
+            let macs = tailscale.peers.filter(\.isMac)
+            let online = macs.filter(\.online).map(\.name)
+            if !online.isEmpty {
+                let names = online.joined(separator: L("、", ", "))
+                status = L("\(names) 无响应。", "No response from \(names).")
+                detail = L("Tailscale 已连接，且 \(names) 在线，但 Ferry Host 未响应。请检查对方是否正在运行最新版本的 Ferry Host。", "Tailscale is connected and \(names) can be seen online, but Ferry Host is not responding. Check that Ferry Host is running and up to date.")
+            } else if !macs.isEmpty {
+                let names = macs.map(\.name).joined(separator: L("、", ", "))
+                status = L("\(names) 当前离线。", "Offline: \(names).")
+                detail = L("Tailscale 已连接，但 \(names) 处于离线状态：对方可能已关机、处于睡眠状态，或未运行 Tailscale。", "Tailscale is connected, but \(names) cannot be reached while offline. The Mac may be off, asleep, or not running Tailscale.")
+            } else {
+                status = L("你的 Tailscale 网络中没有其他 Mac。", "No other Macs on your Tailscale network.")
+                detail = L("请在另一台 Mac 上也安装 Tailscale，并登录同一账号。", "Install Tailscale on the other Mac as well and sign in to the same account.")
+            }
+        }
+    }
+}
+
+/// A screen with one thing in the middle: a focal point, a title, a line,
+/// the buttons.
+private struct CenteredScreen<Focus: View, Actions: View>: View {
+    let focus: Focus
+    let title: String
+    let line: String?
+    let actions: Actions
+
+    init(@ViewBuilder focus: () -> Focus, title: () -> String, line: () -> String? = { nil },
+         @ViewBuilder actions: () -> Actions = { EmptyView() }) {
+        self.focus = focus()
+        self.title = title()
+        self.line = line()
+        self.actions = actions()
+    }
+
+    var body: some View {
+        VStack {
+            Spacer(minLength: 20)
+            Hero { focus } title: { title } line: { line } actions: { actions }
+                .padding(.horizontal, 32)
+            Spacer(minLength: 20)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// The top of a screen: a focal point, one title, at most one line, then
+/// the buttons.
+private struct Hero<Focus: View, Actions: View>: View {
+    let focus: Focus
+    let title: String
+    let line: String?
+    let actions: Actions
+
+    init(@ViewBuilder focus: () -> Focus, title: () -> String, line: () -> String? = { nil },
+         @ViewBuilder actions: () -> Actions = { EmptyView() }) {
+        self.focus = focus()
+        self.title = title()
+        self.line = line()
+        self.actions = actions()
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            focus
+            Text(title)
+                .font(.system(size: 22, weight: .bold))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 18)
+            if let line {
+                Text(line)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 440)
+                    .padding(.top, 6)
+            }
+            actions
+                .padding(.top, 18)
+        }
+    }
+}
+
+/// Connecting, or reaching the host to pair: the app's icon in a pulse.
+private struct WaitingScreen<Actions: View>: View {
+    let title: String
+    let actions: Actions
+
+    init(title: String, @ViewBuilder actions: () -> Actions = { EmptyView() }) {
+        self.title = title
+        self.actions = actions()
+    }
+
+    var body: some View {
+        CenteredScreen {
+            SearchPulse { AppIconView(side: 64) }
+                .padding(-16)
+        } title: {
+            title
+        } actions: {
+            actions
+        }
+    }
+}
+
+/// The six digits both Macs show, large, in a monospaced face, in two
+/// groups of three.
+private struct CodeDigits: View {
+    let code: String
+
+    var body: some View {
+        let digits = Array(code)
+        HStack(spacing: 14) {
+            group(digits.prefix(3))
+            group(digits.dropFirst(3))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(PairingCode.display(code)))
+    }
+
+    private func group(_ digits: ArraySlice<Character>) -> some View {
+        HStack(spacing: 6) {
+            ForEach(Array(digits.enumerated()), id: \.offset) { _, digit in
+                Text(String(digit))
+                    .font(.system(size: 40, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(MacLook.accent)
+                    .frame(width: 46, height: 60)
+                    .cardSurface()
+            }
+        }
+    }
+}
+
+// MARK: - The connected window list
+
+/// The windows of the connected Mac, as pictures, the way the iPhone app
+/// shows them: each in its own shape, with its app's icon and its title.
+private struct WindowList: View {
+    @ObservedObject var model: PickerModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+                .padding(.horizontal, 22)
+                .padding(.top, 6)
+            searchField
+                .padding(.horizontal, 22)
+                .padding(.top, 14)
+                .padding(.bottom, 6)
+            let shown = model.shownWindows
+            if shown.isEmpty {
+                Spacer()
+                if model.windows.isEmpty {
+                    ContentUnavailableView(L("另一台 Mac 上没有打开的窗口。", "No open windows on the other Mac."), systemImage: "macwindow")
+                } else {
+                    ContentUnavailableView(L("没有匹配的窗口。", "No matching windows."), systemImage: "magnifyingglass")
+                }
+                Spacer()
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 280), spacing: 18, alignment: .bottom)],
+                              spacing: 22) {
+                        ForEach(shown) { window in
+                            WindowCard(window: window, icon: model.icons[window.pid], preview: model.previews[window.id],
+                                       busy: model.pulling == window.id,
+                                       action: { model.onPull?(window) },
+                                       release: { model.onRelease?(window) })
+                        }
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.top, 12)
+                    .padding(.bottom, 20)
+                }
+            }
+        }
+    }
+
+    private var host: String { model.hostName }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(model.hostName)
+                    .font(.system(size: 22, weight: .bold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                HStack(spacing: 6) {
+                    Circle().fill(MacLook.success).frame(width: 7, height: 7)
+                    let count = model.windows.count
+                    Text(count == 1 ? L("1 个打开的窗口", "1 open window") : L("\(count) 个打开的窗口", "\(count) open windows"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 8)
+            if model.tailscale != nil {
+                Button { model.showingAway.toggle() } label: {
+                    Badge(model.reachableFromAnywhere ? L("跨网络可用", "Any Network") : L("仅限当前网络", "This Network Only"),
+                          tint: model.reachableFromAnywhere ? MacLook.success : .secondary,
+                          symbol: model.reachableFromAnywhere ? "checkmark.circle" : "exclamationmark.circle")
+                }
+                .buttonStyle(.plain)
+                .help(L("显示这台 Mac 切换到其他网络后是否仍可连接 \(host)。", "Whether this Mac can still reach \(host) from another network."))
+                .popover(isPresented: $model.showingAway, arrowEdge: .bottom) { awayExplanation }
+            }
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField(L("搜索 App 和窗口", "Search apps and windows"), text: $model.search)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+            if !model.search.isEmpty {
+                Button { model.search = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 32)
+        .background(MacLook.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(MacLook.hairline))
+    }
+
+    /// What the badge means, and what to do when the answer is no.
+    private var awayExplanation: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if model.reachableFromAnywhere {
+                HelpLine("network", L("两台 Mac 均已加入 Tailscale。当这台 Mac 切换到其他网络时，Ferry 会自动改用 \(host) 的 Tailscale 地址进行连接。", "Both Macs are on Tailscale. When this Mac moves to another network, Ferry switches to \(host)'s Tailscale address automatically."))
+                HelpLine("moon.zzz", L("\(host) 必须保持开机且处于唤醒状态。", "\(host) must stay on and awake."))
+            } else {
+                HelpLine("wifi", L("目前只能在当前网络中连接 \(host)。", "For now, \(host) can be reached only on this network."))
+                if let advice = TailscaleAdvice(model: model) {
+                    HelpLine("network", advice.detail ?? advice.status)
+                    if let button = advice.button {
+                        Button(button) { model.onOpenTailscale?() }
+                            .buttonStyle(.secondary)
+                    }
+                }
+                if model.tailscale?.state == .running, model.tailscaleHosts.isEmpty == false {
+                    HelpLine("person.crop.circle.badge.questionmark", L("Tailscale 发现了其他 Mac，但未发现 \(host)。请检查 \(host) 上的 Tailscale 是否登录了同一账号。", "Tailscale sees other Macs, but not \(host). Check that Tailscale on \(host) is signed in to the same account."))
+                }
+                Button(L("重新检查 Tailscale", "Check Tailscale Again")) { model.onCheckTailscale?() }
+                    .buttonStyle(.secondary)
+            }
+        }
+        .font(.callout)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(16)
+        .frame(width: 300, alignment: .leading)
+    }
+}
+
+/// One window: its picture in its own shape, standing on the row's line,
+/// and under it the app's icon and the window's title. A window that is
+/// on this Mac has a teal ring and a button to send it back.
+private struct WindowCard: View {
+    let window: WindowInfo
+    let icon: NSImage?
+    let preview: NSImage?
+    let busy: Bool
+    let action: () -> Void
+    /// Sends a window that is here back to the other Mac.
+    let release: () -> Void
+    @State private var hovering = false
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: MacLook.windowCorner, style: .continuous) }
+
+    var body: some View {
+        VStack(spacing: 9) {
+            Button(action: action) {
+                Color.clear
+                    .aspectRatio(4.0 / 3, contentMode: .fit)
+                    .overlay(alignment: .bottom) { picture }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(CardButtonStyle())
+            .overlay(alignment: .bottomTrailing) {
+                if window.onStage && !busy {
+                    Button(L("送回", "Send Back"), action: release)
+                        .buttonStyle(.secondary)
+                        .help(L("将此窗口送回另一台 Mac，窗口会保持打开。", "Send this window back to the other Mac. It stays open."))
+                        .padding(8)
+                }
+            }
+            HStack(spacing: 6) {
+                if let icon {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .frame(width: 16, height: 16)
+                }
+                Text(window.title.isEmpty ? window.app : window.title)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .frame(maxWidth: .infinity)
+            .help(window.title.isEmpty ? window.app : window.app + " — " + window.title)
+        }
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(window.title.isEmpty ? window.app : window.app + ", " + window.title)
+    }
+
+    @ViewBuilder private var picture: some View {
+        Group {
+            if let preview {
+                Image(nsImage: preview)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+            } else {
+                // Not here yet: the window's place, in its shape, with what is known of it.
+                MacLook.surface
+                    .aspectRatio(window.width > 0 && window.height > 0 ? max(0.75, min(2, window.width / window.height)) : 1.5,
+                                 contentMode: .fit)
+                    .overlay {
+                        if let icon {
+                            Image(nsImage: icon).resizable().frame(width: 40, height: 40)
+                        } else {
+                            Image(systemName: "macwindow").font(.title).foregroundStyle(.tertiary)
+                        }
+                    }
+            }
+        }
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(window.onStage ? AnyShapeStyle(MacLook.accent) : AnyShapeStyle(hovering ? MacLook.accent.opacity(0.5) : MacLook.hairline),
+                               lineWidth: window.onStage ? 2.5 : (hovering ? 1.5 : 1))
+        }
+        .shadow(color: .black.opacity(hovering ? 0.22 : 0.14), radius: hovering ? 12 : 8, y: hovering ? 5 : 3)
+        .overlay {
+            if busy {
+                ProgressView()
+                    .controlSize(.regular)
+                    .padding(12)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if window.onStage {
+                Badge(L("在此 Mac 上", "On This Mac"), tint: .white)
+                    .background(MacLook.action, in: Capsule())
+                    .padding(8)
+            } else if window.minimized {
+                Text(L("已最小化", "Minimized"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(8)
+            }
+        }
+        .opacity(window.minimized && !window.onStage ? 0.7 : 1)
+        .scaleEffect(hovering ? 1.015 : 1)
+        .animation(.easeOut(duration: 0.15), value: hovering)
+    }
+}

@@ -1,0 +1,20 @@
+[
+  {"wait": 1.0},
+  {"pull": "购物清单", "quiet": true},
+  {"wait": 2.5},
+  {"pull": "zsh", "quiet": true},
+  {"wait": 1.5},
+  {"pull": "ssh mini", "quiet": true},
+  {"wait": 2.5},
+  {"dump": "three"},
+  {"tile": "Notes"},
+  {"wait": 1.0},
+  {"dump": "notes-clicked"},
+  {"tile": "Terminal"},
+  {"wait": 1.0},
+  {"dump": "terminal-clicked"},
+  {"release": "购物清单"},
+  {"wait": 2.0},
+  {"dump": "notes-gone"},
+  {"quit": true}
+]

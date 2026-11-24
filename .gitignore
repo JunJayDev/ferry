@@ -1,0 +1,11 @@
+.build/
+build/
+.swiftpm/
+*.xcodeproj
+xcuserdata/
+*.xcworkspace
+DerivedData/
+.DS_Store
+# The browser driver the website's test installs.
+node_modules/
+__pycache__/

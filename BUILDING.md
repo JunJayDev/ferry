@@ -1,0 +1,131 @@
+# Building Ferry
+
+How to build Ferry and Ferry Host from source, how the project is laid out,
+and how to test it. For what Ferry is and how to use it, see the
+[README](README.md).
+
+## Requirements
+
+- A Mac with Apple silicon and macOS 15 or later.
+- Xcode with Swift 6.
+- To try the apps for real: a second Mac with Apple silicon and macOS 15 or
+  later. Without one, use the mock host (see [Tests](#tests)).
+
+## Build
+
+```sh
+swift build                 # compile everything
+swift test                  # run the unit tests
+Scripts/build.sh            # build and sign the apps into build/
+```
+
+`Scripts/build.sh` makes `build/Ferry Host.app`, `build/Ferry.app` and
+`build/Ferry Probe.app` (a test app, see [Tests](#tests)).
+
+It signs with the first "Developer ID Application" identity in your keychain,
+else the first "Apple Development" one. Set `FERRY_SIGN_IDENTITY` to pick
+another. With no identity it signs ad-hoc. That works, but macOS ties Ferry
+Host's permissions to the signature, and an ad-hoc signature changes with
+every build: after each ad-hoc build you have to allow Ferry Host again.
+
+## Install
+
+```sh
+Scripts/install.sh              # copies Ferry into /Applications on this Mac
+Scripts/deploy.sh <ssh-host>    # copies Ferry Host to the other Mac over SSH and starts it
+```
+
+`deploy.sh` is optional. You can copy `Ferry Host.app` to the other Mac any
+way you like. If you use it, it also creates a shared secret and puts a copy
+on both Macs, so the client can connect without pairing. It registers Ferry
+Host to start at login (`FERRY_LOGIN_ITEM=off` to not; the host's setup window
+has the same switch, **Open at Login**).
+
+## Package for others
+
+`Scripts/package.sh` signs the apps for distribution and makes disk images
+and Sparkle update feeds in `build/dist/`. It needs a Developer ID
+certificate and an update key (`Support/Release.conf` says where each setting
+goes). With `FERRY_NOTARY_PROFILE` set, it also has Apple notarize them.
+
+Only a build made this way carries an update feed. Any other build has no
+updater and sends nothing over the network for updates.
+
+## Project layout
+
+| Path | What it is |
+|:--|:--|
+| `Sources/FerryHost` | Ferry Host, the menu bar app on the Mac with the windows: capture, the virtual display, input, pairing, the setup window. |
+| `Sources/Ferry` | Ferry, the app on the Mac you sit at: the list of Macs and windows, the mirrored windows, the bar outside a window, Dock icons. |
+| `Sources/FerryKit` | What both ends share: the wire format, pairing, discovery, video encoding, sound, the clipboard, the stage-to-screen mapping, the shared look of the windows. |
+| `Sources/FerryClientKit` | What every client shares: the connection to a host, the list of hosts, video decoding, the microphone, the Tailscale link. Also used by the iPhone and iPad app. |
+| `Sources/FerryPrivate` | Declarations of the few private macOS interfaces Ferry Host uses (see below). |
+| `Sources/FerryDockTile` | One Dock icon for one remote app; Ferry starts it and carries it inside its bundle. |
+| `Sources/FerryMock` | A stand-in for a host with made-up windows, for work on a client without a second Mac. |
+| `Sources/FerryProbe` | Ferry Probe, a window with known contents that logs every event it receives. |
+| `Tests/FerryKitTests` | The unit tests. |
+| `Tests/e2e` | Scripted client runs against the mock host. |
+| `Scripts/` | Build, install, deploy, package and test scripts. |
+| `Support/` | Info.plists, entitlements, icons, localized names, release settings. |
+| `website/` | The website, in English and Chinese. |
+
+## Private macOS APIs
+
+Ferry Host uses a few private macOS interfaces, declared in
+`Sources/FerryPrivate`. The main one is `CGVirtualDisplay`: the host creates
+a virtual display matching the usable area of the client's screen and moves the window onto
+it. Because of this, Ferry cannot be on the Mac App Store, and a macOS update
+can break it.
+
+## Tests
+
+`swift test` covers the wire format, pairing, the stage-to-screen mapping,
+the video's bit rate, sound and microphone handling, and reading Tailscale's
+status.
+
+`swift run FerryMock` is a stand-in for a host. It needs no second Mac and no
+permissions: it has a few made-up windows and draws what it is sent. To run a
+scripted client test against it:
+
+```sh
+Scripts/build.sh
+Scripts/mock-test.sh Tests/e2e/mock-tiles.json build/test-tiles
+```
+
+The script steps are listed at the top of `Sources/Ferry/Automation.swift`.
+
+| Script | What it checks |
+|:--|:--|
+| `Scripts/mic-mock-test.sh` | The microphone path, against the mock. |
+| `Scripts/language-test.sh` | Captures both apps' windows in English and Chinese, light and dark, into `build/evidence/english/`. |
+| `Scripts/first-use-test.sh` | The first-use screens: the setup window and the client's screens before connecting. |
+| `Scripts/update-test.sh` | The automatic update, from one test release to the next, against a feed on this Mac. |
+| `Scripts/site-test.sh` | The website, in headless Chrome (needs Node and Chrome). |
+
+**Ferry Probe** is a window with known contents that logs every event it
+receives, for tests against a real host.
+
+Logs are in `~/Library/Logs/Ferry/` on each Mac: `host.log` on the host,
+`client.log` on the other.
+
+## Mouse-sharing programs
+
+While a window is over, the host's desktop is larger by the virtual display.
+Mouse-sharing programs such as Deskflow, Synergy or Barrier place their
+screen edges by percent of the whole desktop, so their edges move.
+`Sources/Ferry/DesktopCommand.swift` describes a hook that can rewrite their
+settings each time; `Scripts/deskflow-follow.py` does it for Deskflow.
+
+## Website
+
+`website/` holds Ferry's website, in English and Chinese.
+
+```sh
+Scripts/site.py            # builds it into build/site/
+Scripts/site.py --serve    # builds it and serves it on http://127.0.0.1:4173/
+Scripts/site-test.sh       # drives it in headless Chrome
+```
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -1,0 +1,23 @@
+[
+  {"wait": 2.5},
+  {"pickerShot": "list"},
+  {"pull": "Notes", "quiet": true},
+  {"wait": 3.0},
+  {"handle": "show", "in": "Notes"},
+  {"wait": 0.8},
+  {"windowShot": "bar", "in": "Notes"},
+  {"list": true},
+  {"wait": 0.8},
+  {"pickerShot": "list-here"},
+  {"dump": "here"},
+  {"away": true},
+  {"wait": 1.0},
+  {"pickerShot": "away"},
+  {"away": true},
+  {"wait": 0.5},
+  {"microphoneHelp": true},
+  {"wait": 1.2},
+  {"pickerShot": "microphone-help"},
+  {"wait": 0.5},
+  {"quit": true}
+]
