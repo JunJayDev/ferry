@@ -1,6 +1,9 @@
 # Contributing to Ferry
 
-Issues and pull requests are welcome.
+Bug reports and ideas are welcome. Code contributions are not accepted for
+now: `FerryKit` and `FerryClientKit` are also used in the Ferry app for iPhone
+and iPad, which is not open source, so pull requests that change code cannot
+be merged yet. This may change later.
 
 ## Issues
 
@@ -9,23 +12,15 @@ what happened. Logs are in `~/Library/Logs/Ferry/` on each Mac (`host.log`
 on the host, `client.log` on the other). Check them for anything private
 before you attach them: they can hold window titles and host names.
 
-## Pull requests
+## Building and testing
 
-`FerryKit` and `FerryClientKit` are also used in the Ferry app for iPhone and
-iPad, which is not open source. So a pull request that changes code can be
-merged only after you agree to a Contributor License Agreement (CLA).
-
-<!-- TODO(owner): link the CLA text here, and say how a contributor signs it. -->
-The CLA text will be linked here.
-
-Before you open a pull request:
+To try a change on your own Macs, see [BUILDING.md](BUILDING.md). Before you
+report a bug found in your own build, check that it also happens with
 
 ```sh
 swift build
 swift test
 ```
 
-Keep each pull request to one change, and say in it how you checked that the
-change works. For a change to what a window looks like or how it behaves, a
-run against the mock host (`Scripts/mock-test.sh`) or a description of a test
-with two Macs helps.
+and say in the issue how to see it, for example with a run against the mock
+host (`Scripts/mock-test.sh`).
