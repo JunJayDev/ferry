@@ -98,6 +98,7 @@ The script steps are listed at the top of `Sources/Ferry/Automation.swift`.
 |:--|:--|
 | `Scripts/mic-mock-test.sh` | The microphone path, against the mock. |
 | `Scripts/language-test.sh` | Captures both apps' windows in English and Chinese, light and dark, into `build/evidence/english/`. |
+| `Scripts/readme-demo.sh` | Makes the README's animation from pictures of the real client against the mock's demo windows (`FerryMock --demo`); needs ffmpeg. |
 | `Scripts/first-use-test.sh` | The first-use screens: the setup window and the client's screens before connecting. |
 | `Scripts/update-test.sh` | The automatic update, from one test release to the next, against a feed on this Mac. |
 | `Scripts/site-test.sh` | The website, in headless Chrome (needs Node and Chrome). |

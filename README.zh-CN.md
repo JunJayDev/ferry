@@ -18,21 +18,9 @@
 
 <br>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/demo-zh-dark.gif"><img src=".github/assets/demo-zh-light.gif" alt="两台 Mac 的演示动画：将另一台 Mac 上的一个窗口带到这台 Mac 上，按住标题栏拖动，再带入第二个窗口，最后将两个窗口一并送回。" width="100%"></picture>
-
-<p><sub>动画中的指针即为您自己的指针，与在 Ferry 中的实际体验一致。</sub></p>
+<picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/demo-dark.gif"><img src=".github/assets/demo-light.gif" alt="Ferry 演示动画：在当前 Mac 上列出 Mac mini 的窗口，先将备忘录带到本地，程序坞随即出现备忘录图标且窗口左上角外侧悬浮“送回”按钮，拖动备忘录调整位置后再将终端带到本地，最后点击“送回”依次将两个窗口送回 Mac mini。" width="100%"></picture>
 
 </div>
-
-## 与屏幕共享的区别
-
-<table>
-<tr><th width="20%"></th><th width="40%" align="left">屏幕共享</th><th width="40%" align="left">Ferry</th></tr>
-<tr><td><b>呈现内容</b></td><td>整个远程桌面，缩放后装进一个窗口。</td><td>仅您挑选的窗口，与本地窗口并排放置。</td></tr>
-<tr><td><b>指针</b></td><td>视频画面里绘制的第二个指针，操作总慢半拍。</td><td>这台 Mac 自己的指针，从不串流指针画面。</td></tr>
-<tr><td><b>清晰度</b></td><td>为适应窗口而缩放与压缩。</td><td>原生 Retina 清晰度，最高 120 Hz。</td></tr>
-<tr><td><b>系统融合</b></td><td>所有内容都局限在单个应用窗口内。</td><td>远程应用的菜单显示在本机菜单栏中，拥有独立程序坞图标，剪贴板双向同步。</td></tr>
-</table>
 
 ## 功能特性
 
@@ -55,8 +43,6 @@
 </table>
 
 ## 工作原理
-
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/how-zh-dark.svg"><img src=".github/assets/how-zh-light.svg" alt="工作原理示意图：另一台 Mac 运行 Ferry Host 并创建虚拟显示器，通过经 TLS 加密的局域网或 Tailscale 连接，向运行 Ferry 的这台 Mac 发送 HEVC 视频、窗口轮廓、声音与菜单；这台 Mac 向另一台 Mac 回传指针位置与点击、滚动与手势以及按键与麦克风音频。" width="100%"></picture></p>
 
 当您带入第一个窗口时，Ferry Host 会在另一台 Mac 上创建一个与这台 Mac 屏幕可用区域大小一致的虚拟显示器，并将窗口移至其中。另一台 Mac 仅将窗口所在区域编码为 HEVC 视频，连同窗口轮廓、声音、菜单和指针形状一并传回；这台 Mac 仅回传输入操作以及远程应用录音时的麦克风音频。视频码率会随网络状况动态调节，网络较慢时画面会略微变柔和，而不会落后滞后。
 
@@ -81,12 +67,9 @@
 
 ## iPhone 与 iPad 版
 
-<table>
-<tr>
-<td valign="middle">独立的 Ferry iPhone 与 iPad 应用即将登陆 App Store。它采用同样的方式与 Ferry Host 配对；在手机上不会显示缩小后的整个 Mac 屏幕，而是由 Mac 按设备尺寸重新调整窗口，使文字保持与在 Mac 上相近的大小。单指即可操作应用，双指用于调整视图，并支持画中画。该版本为付费闭源应用，售价与发布日期尚未确定。<br><br><img alt="即将登陆 App Store" src="https://img.shields.io/badge/%E5%8D%B3%E5%B0%86%E7%99%BB%E9%99%86%20App%20Store-0b6f86?style=flat-square&logo=apple&logoColor=white"></td>
-<td width="190" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/iphone-zh-dark.png"><img src=".github/assets/iphone-zh-light.png" alt="iPhone 与 iPad 版" width="180"></picture></td>
-</tr>
-</table>
+独立的 Ferry iPhone 与 iPad 应用即将登陆 App Store。它采用同样的方式与 Ferry Host 配对；在手机上不会显示缩小后的整个 Mac 屏幕，而是由 Mac 按设备尺寸重新调整窗口，使文字保持与在 Mac 上相近的大小。单指即可操作应用，双指用于调整视图，并支持画中画。该版本为付费闭源应用，售价与发布日期尚未确定。
+
+<img alt="即将登陆 App Store" src="https://img.shields.io/badge/%E5%8D%B3%E5%B0%86%E7%99%BB%E9%99%86%20App%20Store-0b6f86?style=flat-square&logo=apple&logoColor=white">
 
 ## 常见问题
 

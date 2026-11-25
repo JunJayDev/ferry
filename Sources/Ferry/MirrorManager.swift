@@ -817,6 +817,11 @@ final class MirrorManager {
          "hotSpot": [cursors.current.hotSpot.x, cursors.current.hotSpot.y]]
     }
 
+    /// For tests: the ordinary windows here that are on the screen, front first.
+    var shownWindows: [MirrorWindow] {
+        layout.filter { $0.layer == 0 }.compactMap { windows[$0.id] }.filter(\.isVisible)
+    }
+
     func describe() -> [[String: Any]] {
         layout.map { info in
             let window = windows[info.id]

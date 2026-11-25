@@ -813,6 +813,7 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             "menus": manager?.menus.summary ?? [],
             "region": manager.map { [$0.region.minX, $0.region.minY, $0.region.width, $0.region.height] } ?? [],
             "catalog": picker.windows.map { ["id": $0.id, "app": $0.app, "title": $0.title, "onStage": $0.onStage] },
+            "listOrder": picker.shownWindows.map(\.id),
             "audio": audio.summary,
             "microphone": microphoneDescription,
             "pickerWindow": pickerWindow?.windowNumber ?? 0,
@@ -926,6 +927,59 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     Log.info("shot: wrote \(url.path)")
                 }
             }
+        }
+    }
+
+    /// For tests and the README's animation (Scripts/readme-demo.sh): each of
+    /// Ferry's windows on the screen now, the window list, the fetched
+    /// windows and the bar, as a picture of its own with its transparent
+    /// corners and without its shadow, into the `--dump` directory as
+    /// <name>-list.png, <name>-<remote window id>.png and <name>-bar.png;
+    /// the icons of the remote apps' Dock tiles as <name>-tile-<pid>.png; and
+    /// in <name>-shots.json where each window is, in points from the top left
+    /// corner of the main screen, front window first.
+    func shootWindows(named name: String) {
+        guard let directory = options.dumpDirectory else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        var windows: [[String: Any]] = []
+        func shoot(_ window: NSWindow, as file: String, _ details: [String: Any]) {
+            let url = directory.appendingPathComponent("\(name)-\(file).png")
+            WindowShot.write(window, to: url, childWindows: false)
+            let frame = window.frame
+            windows.append(details.merging(["file": url.lastPathComponent,
+                                            "frame": [frame.minX, top - frame.maxY, frame.width, frame.height]]) { $1 })
+        }
+        if let bar = manager?.handle.shownPanel {
+            shoot(bar, as: "bar", ["role": "bar", "window": manager?.handle.window.map { Int($0.remoteID) } ?? 0])
+        }
+        for window in manager?.shownWindows ?? [] {
+            shoot(window, as: "\(window.remoteID)", ["role": "window", "id": Int(window.remoteID),
+                                                    "app": window.info.app, "title": window.info.title])
+        }
+        if let picker = pickerWindow, picker.isVisible {
+            // Its three buttons, from its top left corner.
+            let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap {
+                picker.standardWindowButton($0)
+            }.map { button -> [Double] in
+                let rect = button.convert(button.bounds, to: nil)
+                return [rect.minX, picker.frame.height - rect.maxY, rect.width, rect.height]
+            }
+            shoot(picker, as: "list", ["role": "list", "buttons": buttons])
+        }
+        var tiles: [[String: Any]] = []
+        for tile in dockTiles.summary {
+            guard let pid = tile["pid"] as? Int32, let bundle = tile["bundle"] as? String else { continue }
+            let file = "\(name)-tile-\(pid).png"
+            let target = directory.appendingPathComponent(file)
+            try? FileManager.default.removeItem(at: target)
+            try? FileManager.default.copyItem(at: URL(fileURLWithPath: bundle).appendingPathComponent("Contents/Resources/icon.png"),
+                                              to: target)
+            tiles.append(["pid": pid, "name": tile["name"] ?? "", "icon": file])
+        }
+        let state: [String: Any] = ["windows": windows, "tiles": tiles]
+        if let data = try? JSONSerialization.data(withJSONObject: state, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: directory.appendingPathComponent("\(name)-shots.json"))
         }
     }
 

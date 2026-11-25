@@ -160,8 +160,10 @@ public extension View {
     }
 }
 
-/// Still looking: rings that grow out of a symbol and fade, like a sonar.
-/// Standing rings without motion when Reduce Motion is on.
+/// Still looking: a faint halo behind a symbol that slowly brightens and
+/// dims. Nothing spreads outward (the owner, 2026-11-25, on rings growing one
+/// after another: too much like an AI effect; keep it restrained). A still
+/// halo when Reduce Motion is on.
 public struct SearchPulse<Center: View>: View {
     let center: Center
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -173,28 +175,26 @@ public struct SearchPulse<Center: View>: View {
     public var body: some View {
         ZStack {
             if reduceMotion {
-                ForEach(0..<2) { ring in
-                    Circle()
-                        .strokeBorder(MacLook.accent.opacity(0.25 - Double(ring) * 0.1), lineWidth: 1.5)
-                        .frame(width: 84 + CGFloat(ring) * 28, height: 84 + CGFloat(ring) * 28)
-                }
+                halo(0.5)
             } else {
                 TimelineView(.animation) { context in
+                    // 0 → 1 → 0 every 3 seconds, eased at both ends.
                     let time = context.date.timeIntervalSinceReferenceDate
-                    ZStack {
-                        ForEach(0..<3) { ring in
-                            let phase = (time / 2.4 + Double(ring) / 3).truncatingRemainder(dividingBy: 1)
-                            Circle()
-                                .strokeBorder(MacLook.accent.opacity(0.45 * (1 - phase)), lineWidth: 1.5)
-                                .frame(width: 64 + 76 * phase, height: 64 + 76 * phase)
-                        }
-                    }
+                    halo((1 - cos(time / 3 * 2 * .pi)) / 2)
                 }
             }
             center
         }
         .frame(width: 140, height: 140)
         .accessibilityHidden(true)
+    }
+
+    /// The halo at a brightness from 0 (faintest) to 1.
+    private func halo(_ level: Double) -> some View {
+        Circle()
+            .fill(RadialGradient(colors: [MacLook.accent.opacity(0.10 + 0.10 * level), MacLook.accent.opacity(0)],
+                                 center: .center, startRadius: 30, endRadius: 64))
+            .frame(width: 128, height: 128)
     }
 }
 

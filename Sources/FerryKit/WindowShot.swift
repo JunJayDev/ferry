@@ -5,8 +5,11 @@ import ScreenCaptureKit
 /// For tests: a picture of one of the app's own windows, as the screen shows
 /// it. An app may take pictures of its own windows without the Screen
 /// Recording permission, and nothing else of the screen is in them.
+/// `childWindows`: with the windows attached to it (a sheet, a bar that
+/// follows it), else the window alone.
 public enum WindowShot {
-    public static func write(_ window: NSWindow, to url: URL, completion: (@Sendable (Bool) -> Void)? = nil) {
+    public static func write(_ window: NSWindow, to url: URL, childWindows: Bool = true,
+                             completion: (@Sendable (Bool) -> Void)? = nil) {
         let number = CGWindowID(window.windowNumber)
         let scale = window.backingScaleFactor
         let size = window.frame.size
@@ -19,6 +22,7 @@ public enum WindowShot {
             let config = SCStreamConfiguration()
             config.showsCursor = false
             config.ignoreShadowsSingleWindow = true
+            config.includeChildWindows = childWindows
             config.width = Int(size.width * scale)
             config.height = Int(size.height * scale)
             SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: target),

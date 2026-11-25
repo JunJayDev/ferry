@@ -20,6 +20,14 @@ import Network
 //   --mic-report <file>       what arrived from the client's microphone,
 //                             as JSON, rewritten twice a second
 //
+// Ordinary-looking windows instead of the test windows, for pictures:
+//
+//   --demo                    Notes, Terminal, Calculator and TextEdit, in
+//                             English, with this Mac's icons for
+//                             them and their menus (DemoWindows.swift); the
+//                             host is called "Mac mini" unless --name says
+//   --appearance light|dark   how those windows look (light)
+//
 // As a Mac on macOS 27 does while its display is captured:
 //
 //   --share-cover             the front window's three buttons are under a
@@ -48,6 +56,7 @@ struct MockWindow {
     var minSize: CGSize
     var maxSize: CGSize
     var color: NSColor
+    var bundleID: String?
     /// On the stage, in stage points; nil while not fetched.
     var frame: CGRect?
     var home = CGRect(x: 80, y: 80, width: 900, height: 640)
@@ -90,19 +99,30 @@ final class MockHost {
     private var started = Date()
     private let name: String
     private let sound: MockSound
+    /// Set by --demo: what the windows look like.
+    private let demo: DemoWindows?
 
-    init(port: UInt16, name: String, advertise: Bool, sound: MockSound) throws {
+    init(port: UInt16, name: String, advertise: Bool, sound: MockSound, demo: DemoWindows? = nil) throws {
         // Another port is another mock, with its own identity and pairings.
         let folder = port == Ferry.defaultPort ? "ferry-mock" : "ferry-mock-\(port)"
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(folder)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         self.name = name
         self.sound = sound
+        self.demo = demo
         identity = DeviceIdentity.current(in: directory, name: name)
         store = PairingStore(directory: directory.appendingPathComponent("paired"))
         listener = SessionListener(port: port, service: advertise ? Discovery.service(for: identity) : nil)
         pairing = try PairingServer(identity: identity, store: store, port: port + 1)
         let huge = CGSize(width: 4000, height: 4000)
+        if let demo {
+            // Each keeps the size it is drawn at.
+            windows = demo.apps.map {
+                MockWindow(id: $0.id, pid: $0.pid, app: $0.name, title: $0.title, minSize: $0.size, maxSize: $0.size,
+                           color: .windowBackgroundColor, bundleID: $0.bundleID, home: CGRect(origin: $0.origin, size: $0.size))
+            }
+            return
+        }
         windows = [
             MockWindow(id: 101, pid: 11, app: "Notes", title: "购物清单", minSize: CGSize(width: 300, height: 200),
                        maxSize: huge, color: NSColor(srgbRed: 0.99, green: 0.96, blue: 0.84, alpha: 1)),
@@ -223,13 +243,13 @@ final class MockHost {
             if let connection { sound.hello(connection, version: hello.version) }
         case .listWindows:
             let list = windows.map {
-                WindowInfo(id: $0.id, pid: $0.pid, app: $0.app, bundleID: "mock.\($0.app.lowercased())", title: $0.title,
+                WindowInfo(id: $0.id, pid: $0.pid, app: $0.app, bundleID: $0.bundleID ?? "mock.\($0.app.lowercased())", title: $0.title,
                            width: ($0.frame ?? $0.home).width, height: ($0.frame ?? $0.home).height,
                            onStage: $0.frame != nil, minimized: false)
             }
             var seen = Set<Int32>()
             let icons = windows.filter { seen.insert($0.pid).inserted }.compactMap { window in
-                Self.icon(of: window, side: 64).map { AppIcon(pid: window.pid, png: $0) }
+                icon(of: window, side: 64).map { AppIcon(pid: window.pid, png: $0) }
             }
             send(.windowList(windows: list, icons: icons))
         case .watchDesktop:
@@ -237,7 +257,7 @@ final class MockHost {
             desktopWatched = true
             sendDesktop()
         case .requestAppIcon(let pid, let side):
-            if let window = windows.first(where: { $0.pid == pid }), let png = Self.icon(of: window, side: Double(side)) {
+            if let window = windows.first(where: { $0.pid == pid }), let png = icon(of: window, side: Double(side)) {
                 send(.appIcon(AppIcon(pid: pid, png: png)))
             }
         case .requestPreviews(let maxSide):
@@ -257,7 +277,8 @@ final class MockHost {
                 return send(.pulled(windowID: id, ok: false, message: "That window no longer exists."))
             }
             // A real host takes about two seconds over its first stage.
-            let delay = stage == nil ? 1.2 : 0.15
+            // A demo window takes a little longer, to be seen arriving.
+            let delay = stage == nil ? 1.2 : demo == nil ? 0.15 : 0.6
             queue.asyncAfter(deadline: .now() + delay) {
                 if self.stage == nil {
                     let visible = CGRect(x: 0, y: 37, width: screen.visibleWidth, height: screen.visibleHeight)
@@ -265,12 +286,16 @@ final class MockHost {
                     self.send(.stage(StageInfo(width: visible.width, height: visible.maxY, visible: StageRect(visible), scale: self.scale)))
                     self.sendDesktop()
                 }
-                self.windows[index].frame = self.placed(index, frame?.cgRect ?? CGRect(origin: CGPoint(x: 100, y: 100), size: self.windows[index].home.size))
+                self.windows[index].frame = self.placed(index, frame?.cgRect ?? CGRect(origin: self.demo == nil ? CGPoint(x: 100, y: 100) : self.windows[index].home.origin,
+                                                                       size: self.windows[index].home.size))
                 // Fetched last is in front.
                 let window = self.windows.remove(at: index)
                 self.windows.insert(window, at: 0)
                 self.send(.pulled(windowID: id, ok: true, message: nil))
-                self.send(.shape(WindowShape(windowID: id, side: 0, scale: self.scale, alpha: Data())))
+                // Demo windows keep the client's rounded corners.
+                if self.demo == nil {
+                    self.send(.shape(WindowShape(windowID: id, side: 0, scale: self.scale, alpha: Data())))
+                }
                 self.wantKeyframe = true
                 self.dirty = true
             }
@@ -353,6 +378,11 @@ final class MockHost {
             let separator = MenuEntry(title: "", enabled: true, mark: nil, key: nil, modifiers: 0, separator: true, children: nil)
             func menu(_ title: String, _ items: [MenuEntry]) -> MenuEntry {
                 MenuEntry(title: title, enabled: true, mark: nil, key: nil, modifiers: 0, separator: false, children: items)
+            }
+            if let app = demo?.apps.first(where: { $0.pid == front.pid }) {
+                return send(.menus(MenuBar(pid: front.pid, app: front.app, menus: app.menus.enumerated().map { index, entry in
+                    menu(entry.title, entry.items.map { item($0, key: index == 0 && $0 == entry.items.last ? "q" : nil) })
+                })))
             }
             send(.menus(MenuBar(pid: front.pid, app: front.app, menus: [
                 menu(front.app, [item("About \(front.app)"), separator, item("Settings…", key: ","), separator, item("Quit \(front.app)", key: "q")]),
@@ -451,6 +481,15 @@ final class MockHost {
 
     /// One window, in a context whose origin is the window's top-left corner.
     private func draw(_ window: MockWindow, in rect: CGRect) {
+        if let demo {
+            // The front window as the key one, the others as behind it.
+            let front = windows.first { $0.frame != nil }?.id == window.id
+            if let picture = demo.picture(window.id, active: front) {
+                NSImage(cgImage: picture, size: rect.size).draw(in: rect, from: .zero, operation: .copy, fraction: 1,
+                                                                respectFlipped: true, hints: nil)
+            }
+            return
+        }
         let dark = window.color.brightnessComponent < 0.5
         let ink: NSColor = dark ? .white : .black
         window.color.setFill()
@@ -535,13 +574,15 @@ final class MockHost {
         send(.desktop(HostDesktop(box: StageRect(box), own: StageRect(own))))
     }
 
-    /// A made-up icon for a window's app: its colour, its first letter.
-    private static func icon(of window: MockWindow, side: Double) -> Data? {
-        png(size: CGSize(width: side, height: side)) { rect in
+    /// A made-up icon for a window's app: its colour, its first letter; with
+    /// --demo, the app's icon on this Mac.
+    private func icon(of window: MockWindow, side: Double) -> Data? {
+        if let demo { return demo.icon(pid: window.pid, side: Int(side)) }
+        return Self.png(size: CGSize(width: side, height: side)) { rect in
             let unit = side / 64
             window.color.setFill()
             NSBezierPath(roundedRect: rect.insetBy(dx: 4 * unit, dy: 4 * unit), xRadius: 14 * unit, yRadius: 14 * unit).fill()
-            draw(String(window.app.prefix(1)), at: CGPoint(x: 22 * unit, y: 14 * unit), size: 30 * unit,
+            Self.draw(String(window.app.prefix(1)), at: CGPoint(x: 22 * unit, y: 14 * unit), size: 30 * unit,
                  color: window.color.brightnessComponent > 0.5 ? .black : .white)
         }
     }
@@ -641,9 +682,16 @@ final class MockHost {
                 Self.draw("A dialog the app opened by itself", at: CGPoint(x: 20, y: 24), size: 14, color: .black)
                 Self.draw("Tap it to close it.", at: CGPoint(x: 20, y: 52), size: 13, color: .darkGray)
             } else if let window = windows.first(where: { $0.id == info.id }) {
+                if demo != nil {
+                    // Rounded, as the client cuts it, so what is behind a
+                    // corner shows there as on a real Mac.
+                    NSBezierPath(roundedRect: local, xRadius: 16, yRadius: 16).addClip()
+                }
                 draw(window, in: local)
-                Self.draw(String(format: "%.1f s", Date().timeIntervalSince(started)), at: CGPoint(x: frame.width - 150, y: 8),
-                          size: 12, color: (window.color.brightnessComponent < 0.5 ? NSColor.white : .black).withAlphaComponent(0.6), mono: true)
+                if demo == nil {
+                    Self.draw(String(format: "%.1f s", Date().timeIntervalSince(started)), at: CGPoint(x: frame.width - 150, y: 8),
+                              size: 12, color: (window.color.brightnessComponent < 0.5 ? NSColor.white : .black).withAlphaComponent(0.6), mono: true)
+                }
             }
             context.restoreGState()
         }
@@ -661,9 +709,10 @@ let sound = MockSound(tone: option("--sound").flatMap(Double.init), device: opti
                       schedule: option("--recording").map(MockSound.spans) ?? [],
                       app: option("--recording-app") ?? "语音备忘录",
                       report: option("--mic-report").map { URL(fileURLWithPath: $0) })
+let demo = arguments.contains("--demo") ? DemoWindows(dark: option("--appearance") == "dark") : nil
 do {
-    let host = try MockHost(port: port, name: option("--name") ?? "Ferry Mock",
-                            advertise: arguments.contains("--advertise"), sound: sound)
+    let host = try MockHost(port: port, name: option("--name") ?? (demo == nil ? "Ferry Mock" : "Mac mini"),
+                            advertise: arguments.contains("--advertise"), sound: sound, demo: demo)
     // --refuse <text>: answer every hello with this notice and hang up; --hang-up: hang up without one.
     host.refusal = option("--refuse") ?? (arguments.contains("--hang-up") ? "" : nil)
     host.shareCover = arguments.contains("--share-cover")

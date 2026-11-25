@@ -18,21 +18,9 @@
 
 <br>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/demo-en-dark.gif"><img src=".github/assets/demo-en-light.gif" alt="Animation of two Macs: a window is brought from the other Mac to this Mac, dragged by its title bar, joined by a second window, and then both windows are sent back." width="100%"></picture>
-
-<p><sub>The pointer in the animation is your own, just as it is in Ferry.</sub></p>
+<picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/demo-dark.gif"><img src=".github/assets/demo-light.gif" alt="Demo animation of Ferry listing open windows on a Mac mini, bringing the Notes window to the local Mac with a Dock icon and a floating send-back button, repositioning it, bringing over Terminal, and sending both windows back to the Mac mini." width="100%"></picture>
 
 </div>
-
-## How Ferry differs from screen sharing
-
-<table>
-<tr><th width="20%"></th><th width="40%" align="left">Screen sharing</th><th width="40%" align="left">Ferry</th></tr>
-<tr><td><b>What you get</b></td><td>The entire remote desktop, scaled down into one window.</td><td>Just the window you pick, beside your own windows.</td></tr>
-<tr><td><b>Pointer</b></td><td>A second pointer drawn in the video, always a beat behind.</td><td>This Mac's own pointer, never streamed.</td></tr>
-<tr><td><b>Sharpness</b></td><td>Scaled and compressed to fit.</td><td>Native Retina, up to 120 Hz.</td></tr>
-<tr><td><b>How it fits into this Mac</b></td><td>One viewer window with everything inside it.</td><td>The app's menus in this Mac's menu bar, its own Dock icon, and a synced clipboard.</td></tr>
-</table>
 
 ## Features
 
@@ -55,8 +43,6 @@
 </table>
 
 ## How it works
-
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/how-en-dark.svg"><img src=".github/assets/how-en-light.svg" alt="Diagram showing the other Mac running Ferry Host with a virtual display sending HEVC video, window outlines, sound, and menus over a TLS-encrypted local network or Tailscale connection to this Mac running Ferry, which sends back pointer positions and clicks, scrolling and gestures, and keys and microphone audio." width="100%"></picture></p>
 
 When you bring over the first window, Ferry Host creates a virtual display on the other Mac matching the usable area of this Mac's screen and moves the window there. Only the area around the windows is sent as HEVC video—along with window outlines, sound, menus, and pointer shapes—while only input and active microphone audio go back. The video bit rate follows the network, so the picture softens on a slow connection rather than falling behind.
 
@@ -81,12 +67,9 @@ When you bring over the first window, Ferry Host creates a virtual display on th
 
 ## iPhone and iPad
 
-<table>
-<tr>
-<td valign="middle">A separate Ferry app for iPhone and iPad is coming to the App Store. It pairs with Ferry Host the same way, and instead of shrinking your Mac screen to fit the phone, your Mac reshapes each window to match the device so text stays about as large as on the Mac. One finger operates the app, two fingers adjust the view, and windows support Picture in Picture. It will be a paid, closed-source app (no price or release date yet).<br><br><img alt="Coming to the App Store" src="https://img.shields.io/badge/Coming%20to%20the%20App%20Store-0b6f86?style=flat-square&logo=apple&logoColor=white"></td>
-<td width="190" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/iphone-en-dark.png"><img src=".github/assets/iphone-en-light.png" alt="iPhone and iPad" width="180"></picture></td>
-</tr>
-</table>
+A separate Ferry app for iPhone and iPad is coming to the App Store. It pairs with Ferry Host the same way, and instead of shrinking your Mac screen to fit the phone, your Mac reshapes each window to match the device so text stays about as large as on the Mac. One finger operates the app, two fingers adjust the view, and windows support Picture in Picture. It will be a paid, closed-source app (no price or release date yet).
+
+<img alt="Coming to the App Store" src="https://img.shields.io/badge/Coming%20to%20the%20App%20Store-0b6f86?style=flat-square&logo=apple&logoColor=white">
 
 ## FAQ
 

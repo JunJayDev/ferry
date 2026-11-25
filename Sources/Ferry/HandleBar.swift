@@ -191,6 +191,9 @@ final class HandleBar: NSObject {
 
     var windowNumber: Int { panel.windowNumber }
 
+    /// The bar's own window while it shows.
+    var shownPanel: NSWindow? { shownFrame != nil ? panel : nil }
+
     /// Where the bar is on the screen while it shows, nil while it does not.
     var shownFrame: CGRect? {
         window != nil && panel.isVisible && panel.alphaValue > 0 ? panel.frame : nil

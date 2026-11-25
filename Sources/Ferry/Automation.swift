@@ -68,6 +68,11 @@ import FerryKit
 ///                                            remote picture with what Ferry draws
 ///                                            over it, and the bar outside the
 ///                                            window when it is that window's
+///     {"shots": "name"}                      a picture of each of Ferry's windows on
+///                                            the screen (the list, the fetched windows,
+///                                            the bar), each alone with its transparent
+///                                            corners and no shadow, and where each is,
+///                                            to --dump (ClientApp.shootWindows)
 ///     {"snapshot": "name"}                   write the window list as name.png to --dump
 ///     {"pickerShot": "name"}                 a picture of the window list as the screen
 ///                                            shows it (a sheet on it included), to
@@ -330,6 +335,8 @@ final class Automation {
             app.dump(name: name)
         } else if let name = step["windowShot"] as? String, let window = step["in"] as? String {
             app.windowShot(named: name, matching: window)
+        } else if let name = step["shots"] as? String {
+            app.shootWindows(named: name)
         } else if let name = step["snapshot"] as? String {
             app.snapshotPicker(named: name)
         } else if let name = step["pickerShot"] as? String {
