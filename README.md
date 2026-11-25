@@ -50,12 +50,12 @@ When you bring over the first window, Ferry Host creates a virtual display on th
 
 <table>
 <tr>
-<td width="40%" valign="middle"><h3>1&ensp;Install Ferry Host</h3>Install Ferry Host on the Mac that has the windows. On first launch, its setup window asks you to grant the two required permissions.</td>
+<td width="40%" valign="middle"><h3>1&ensp;Turn on window sharing</h3>Install Ferry on the Mac with the windows and turn on “Share This Mac’s Windows”. On first setup, the Ferry Host setup window guides you through granting the two required permissions.</td>
 <td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/setup-en-dark.png"><img src=".github/assets/setup-en-light.png" alt="Ferry Host&#x27;s setup window requesting the two macOS permissions" width="440"></picture></td>
 </tr>
 <tr>
 <td width="40%" valign="middle"><h3>2&ensp;Open Ferry</h3>Open Ferry on the Mac you sit at and select the other Mac from the list of nearby Macs, or enter its host name or IP address.</td>
-<td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/choose-en-dark.png"><img src=".github/assets/choose-en-light.png" alt="Ferry displaying nearby Macs running Ferry Host" width="440"></picture></td>
+<td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/choose-en-dark.png"><img src=".github/assets/choose-en-light.png" alt="Ferry displaying nearby Macs that are sharing their windows" width="440"></picture></td>
 </tr>
 <tr>
 <td width="40%" valign="middle"><h3>3&ensp;Pair and pick a window</h3>Check that both Macs show the same six-digit code and click Allow on the other Mac. Then click any window in the list to bring it over.</td>
@@ -67,7 +67,7 @@ When you bring over the first window, Ferry Host creates a virtual display on th
 
 ## iPhone and iPad
 
-A separate Ferry app for iPhone and iPad is coming to the App Store. It pairs with Ferry Host the same way, and instead of shrinking your Mac screen to fit the phone, your Mac reshapes each window to match the device so text stays about as large as on the Mac. One finger operates the app, two fingers adjust the view, and windows support Picture in Picture. It will be a paid, closed-source app (no price or release date yet).
+A separate Ferry app for iPhone and iPad is coming to the App Store. It pairs with any Mac that has window sharing turned on in the same way, and instead of shrinking your Mac screen to fit the phone, your Mac reshapes each window to match the device so text stays about as large as on the Mac. One finger operates the app, two fingers adjust the view, and windows support Picture in Picture. It will be a paid, closed-source app (no price or release date yet).
 
 <img alt="Coming to the App Store" src="https://img.shields.io/badge/Coming%20to%20the%20App%20Store-0b6f86?style=flat-square&logo=apple&logoColor=white">
 
@@ -125,7 +125,7 @@ Install <a href="https://existential.audio/blackhole/">BlackHole 2ch</a>—a fre
 <summary><b>How do updates work?</b></summary>
 <br>
 
-Both apps update themselves using Sparkle. Ferry checks about once a day and asks before installing. Ferry Host also checks about once a day, downloads any update it finds, and installs it as soon as no device is connected.
+Ferry updates itself using Sparkle, checking about once a day and asking before installing. On a Mac used only to share windows where Ferry isn't opened, it checks in the background once a day, downloads and installs updates automatically, and switches to the new version as soon as no device is connected.
 
 </details>
 
@@ -141,7 +141,7 @@ The interface is available in English and Chinese. It displays in Chinese when a
 <summary><b>What does Ferry cost?</b></summary>
 <br>
 
-The Mac apps (Ferry and Ferry Host) are free and open source under the GPL-3.0 license. The upcoming Ferry app for iPhone and iPad will be a paid app on the App Store (no price or release date yet).
+Ferry for Mac is free and open source under the GPL-3.0 license. The upcoming Ferry app for iPhone and iPad will be a paid app on the App Store (no price or release date yet).
 
 </details>
 

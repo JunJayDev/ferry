@@ -1,6 +1,6 @@
 # Building Ferry
 
-How to build Ferry and Ferry Host from source, how the project is laid out,
+How to build Ferry (with Ferry Host inside) from source, how the project is laid out,
 and how to test it. For what Ferry is and how to use it, see the
 [README](README.md).
 
@@ -19,8 +19,15 @@ swift test                  # run the unit tests
 Scripts/build.sh            # build and sign the apps into build/
 ```
 
-`Scripts/build.sh` makes `build/Ferry Host.app`, `build/Ferry.app` and
-`build/Ferry Probe.app` (a test app, see [Tests](#tests)).
+`Scripts/build.sh` makes `build/Ferry.app` and `build/Ferry Probe.app` (a
+test app, see [Tests](#tests)). Ferry Host, the menu bar helper for the Mac
+whose windows are shared, is inside Ferry at
+`Ferry.app/Contents/Library/LoginItems/Ferry Host.app`, with a bundle
+identifier of its own. It runs only after **Share This Mac's Windows** is
+turned on in Ferry: Ferry then registers it as its login item
+(`SMAppService.loginItem`), which starts it now and at every login; off
+unregisters and quits it. `Ferry --sharing on|off|status` does the same
+from a script. See `Sources/Ferry/Sharing.swift`.
 
 It signs with the first "Developer ID Application" identity in your keychain,
 else the first "Apple Development" one. Set `FERRY_SIGN_IDENTITY` to pick
@@ -32,31 +39,38 @@ every build: after each ad-hoc build you have to allow Ferry Host again.
 
 ```sh
 Scripts/install.sh              # copies Ferry into /Applications on this Mac
-Scripts/deploy.sh <ssh-host>    # copies Ferry Host to the other Mac over SSH and starts it
+Scripts/deploy.sh <ssh-host>    # copies Ferry to the other Mac over SSH and turns sharing on there
 ```
 
-`deploy.sh` is optional. You can copy `Ferry Host.app` to the other Mac any
-way you like. If you use it, it also creates a shared secret and puts a copy
-on both Macs, so the client can connect without pairing. It registers Ferry
-Host to start at login (`FERRY_LOGIN_ITEM=off` to not; the host's setup window
-has the same switch, **Open at Login**).
+`deploy.sh` is optional. You can copy `Ferry.app` to the other Mac any way
+you like and turn on **Share This Mac's Windows** there. If you use it, it
+also creates a shared secret and puts a copy on both Macs, so the client can
+connect without pairing.
+
+Earlier versions had a separate `Ferry Host.app`. `install.sh` says what to
+do when it finds one; `deploy.sh` moves the one in the other Mac's
+`~/Applications` to its Trash. Ferry Host keeps its bundle identifier, so
+the permissions given to it stay.
 
 ## Package for others
 
-`Scripts/package.sh` signs the apps for distribution and makes disk images
-and Sparkle update feeds in `build/dist/`. It needs a Developer ID
+`Scripts/package.sh` signs Ferry for distribution, from the inside out, and
+makes one disk image, `Ferry-<version>.dmg`, and one Sparkle update feed,
+`ferry-appcast.xml`, in `build/dist/`. It needs a Developer ID
 certificate and an update key (`Support/Release.conf` says where each setting
 goes). With `FERRY_NOTARY_PROFILE` set, it also has Apple notarize them.
 
 Only a build made this way carries an update feed. Any other build has no
-updater and sends nothing over the network for updates.
+updater and sends nothing over the network for updates. Ferry Host never has
+one: it is updated with Ferry, which starts a running Ferry Host again after
+an update.
 
 ## Project layout
 
 | Path | What it is |
 |:--|:--|
-| `Sources/FerryHost` | Ferry Host, the menu bar app on the Mac with the windows: capture, the virtual display, input, pairing, the setup window. |
-| `Sources/Ferry` | Ferry, the app on the Mac you sit at: the list of Macs and windows, the mirrored windows, the bar outside a window, Dock icons. |
+| `Sources/FerryHost` | Ferry Host, the menu bar helper inside Ferry that runs on the Mac with the windows: capture, the virtual display, input, pairing, the setup window. |
+| `Sources/Ferry` | Ferry, the app on the Mac you sit at: the list of Macs and windows, the mirrored windows, the bar outside a window, Dock icons, and the switch that starts Ferry Host. |
 | `Sources/FerryKit` | What both ends share: the wire format, pairing, discovery, video encoding, sound, the clipboard, the stage-to-screen mapping, the shared look of the windows. |
 | `Sources/FerryClientKit` | What every client shares: the connection to a host, the list of hosts, video decoding, the microphone, the Tailscale link. Also used by the iPhone and iPad app. |
 | `Sources/FerryPrivate` | Declarations of the few private macOS interfaces Ferry Host uses (see below). |
@@ -100,7 +114,7 @@ The script steps are listed at the top of `Sources/Ferry/Automation.swift`.
 | `Scripts/language-test.sh` | Captures both apps' windows in English and Chinese, light and dark, into `build/evidence/english/`. |
 | `Scripts/readme-demo.sh` | Makes the README's animation from pictures of the real client against the mock's demo windows (`FerryMock --demo`); needs ffmpeg. |
 | `Scripts/first-use-test.sh` | The first-use screens: the setup window and the client's screens before connecting. |
-| `Scripts/update-test.sh` | The automatic update, from one test release to the next, against a feed on this Mac. |
+| `Scripts/update-test.sh` | The automatic update, from one test release to the next, against a feed on this Mac; each release is one disk image and one feed. |
 | `Scripts/site-test.sh` | The website, in headless Chrome (needs Node and Chrome). |
 
 **Ferry Probe** is a window with known contents that logs every event it

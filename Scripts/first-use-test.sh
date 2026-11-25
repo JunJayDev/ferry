@@ -7,8 +7,8 @@
 # 2. Ferry's window list before a host is chosen (`--network-fixture`,
 #    `--picker-shot`): still looking, nothing found, a paired Mac not found,
 #    the local network refused, a Mac found; then, with `--picker-script`
-#    (see Sources/Ferry/PickerTest.swift), the rows for Tailscale and for an
-#    address opened, the help, connecting, pairing, not connected, replaced
+#    (see Sources/Ferry/PickerTest.swift), the rows for Tailscale, for an
+#    address and for sharing this Mac opened, the help, connecting, pairing, not connected, replaced
 #    by another device, and its buttons pressed.
 #
 #   Scripts/first-use-test.sh [out-dir]          default build/evidence/first-use
@@ -31,7 +31,7 @@ ROOT=${1:-build/evidence/first-use}
 mkdir -p "$ROOT/host" "$ROOT/client"
 ROOT=$(cd "$ROOT" && pwd)
 OUT=$ROOT/host
-APP=$(Scripts/test-bundle.sh "build/Ferry Host.app" "$OUT/app" com.whyeung.ferry.host.test)
+APP=$(Scripts/test-bundle.sh "build/Ferry.app/Contents/Library/LoginItems/Ferry Host.app" "$OUT/app" com.whyeung.ferry.host.test)
 CLIENT=$(Scripts/test-bundle.sh build/Ferry.app "$ROOT/client/app" com.whyeung.ferry.test)
 mkdir -p "$OUT/home"
 LANGUAGE=()
@@ -245,7 +245,7 @@ MINI='{"id": "0E0D3C55-8B1A-4C35-9A55-3F0F3C7C2B10", "name": "Mac mini", "addres
 STUDIO='{"id": "5A1C2B3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D", "name": "Studio", "address": "studio.example.ts.net"}'
 REASON=$(python3 -c 'import sys; print("连不上对方 Mac，请确认两台 Mac 在同一个网络。" if sys.argv[1].startswith("zh") else "Can\x27t reach the other Mac. Check that both Macs are on the same network.")' "${FERRY_TEST_LANGUAGE:-en}")
 CLIENT_RUNS=(
-    "screens-found|{\"status\": $RUNNING, \"hasApp\": true, \"searching\": false, \"lan\": [$MINI], \"hosts\": [$MINI, $STUDIO]}|[{\"wait\": 1.5}, {\"shot\": \"found-both\"}, {\"press\": \"tailscale\"}, {\"wait\": 0.6}, {\"shot\": \"tailscale-open\"}, {\"press\": \"tailscale\"}, {\"press\": \"address\"}, {\"type\": \"mac-mini.local\"}, {\"wait\": 0.6}, {\"shot\": \"address-open\"}, {\"state\": {\"status\": \"connecting\", \"address\": \"mac-mini.local\"}}, {\"shot\": \"connecting\"}, {\"state\": {\"status\": \"contacting\", \"host\": \"mac-mini.local\"}}, {\"shot\": \"pairing-contacting\"}, {\"state\": {\"status\": \"confirming\", \"code\": \"482913\", \"host\": \"Mac mini\"}}, {\"shot\": \"pairing-code\"}, {\"state\": {\"status\": \"failed\", \"reason\": \"$REASON\", \"address\": \"mac-mini.local\"}}, {\"shot\": \"failed\"}, {\"state\": {\"status\": \"replaced\", \"hostName\": \"Mac mini\"}}, {\"shot\": \"replaced\"}, {\"quit\": true}]"
+    "screens-found|{\"status\": $RUNNING, \"hasApp\": true, \"searching\": false, \"lan\": [$MINI], \"hosts\": [$MINI, $STUDIO]}|[{\"wait\": 1.5}, {\"shot\": \"found-both\"}, {\"press\": \"tailscale\"}, {\"wait\": 0.6}, {\"shot\": \"tailscale-open\"}, {\"press\": \"tailscale\"}, {\"press\": \"share\"}, {\"wait\": 0.6}, {\"shot\": \"share-open\"}, {\"press\": \"share\"}, {\"press\": \"address\"}, {\"type\": \"mac-mini.local\"}, {\"wait\": 0.6}, {\"shot\": \"address-open\"}, {\"state\": {\"status\": \"connecting\", \"address\": \"mac-mini.local\"}}, {\"shot\": \"connecting\"}, {\"state\": {\"status\": \"contacting\", \"host\": \"mac-mini.local\"}}, {\"shot\": \"pairing-contacting\"}, {\"state\": {\"status\": \"confirming\", \"code\": \"482913\", \"host\": \"Mac mini\"}}, {\"shot\": \"pairing-code\"}, {\"state\": {\"status\": \"failed\", \"reason\": \"$REASON\", \"address\": \"mac-mini.local\"}}, {\"shot\": \"failed\"}, {\"state\": {\"status\": \"replaced\", \"hostName\": \"Mac mini\"}}, {\"shot\": \"replaced\"}, {\"quit\": true}]"
     "screens-none|{\"status\": null, \"hasApp\": false, \"searching\": false}|[{\"wait\": 1.5}, {\"press\": \"help\"}, {\"wait\": 0.6}, {\"shot\": \"none-help\"}, {\"press\": \"help\"}, {\"press\": \"tailscale\"}, {\"wait\": 0.6}, {\"shot\": \"tailscale-not-installed\"}, {\"state\": {\"status\": \"failed\", \"reason\": \"$REASON\", \"address\": \"mac-mini.local\"}}, {\"shot\": \"failed-none\"}, {\"quit\": true}]"
 )
 for appearance in light dark; do
@@ -276,6 +276,7 @@ cat > "$dir/steps.json" <<EOF
 [{"wait": 1.0}, {"press": "choose", "host": "Mac mini"}, {"press": "address"}, {"type": "studio.local"},
  {"press": "connect"}, {"press": "pair"}, {"press": "searchAgain"}, {"press": "openLocalNetwork"},
  {"press": "openTailscale"}, {"press": "checkTailscale"}, {"press": "website"},
+ {"press": "share"}, {"press": "shareOn"}, {"press": "shareOff"},
  {"state": {"status": "confirming", "code": "123456", "host": "Mac mini"}}, {"press": "cancel"},
  {"state": {"status": "replaced", "hostName": "Mac mini", "address": "mac-mini.local"}}, {"press": "takeBack"},
  {"quit": true}]
@@ -287,7 +288,7 @@ cat "$dir/log.txt"
 for wanted in "would connect to Mac mini at mac-mini.local" "would connect to studio.local" "would pair with studio.local" \
               "would look for hosts again" "would open x-apple.systempreferences" "would open Tailscale" \
               "would check Tailscale again" "would open https://ferry.whyeung.com/" "would cancel pairing" \
-              "would connect to mac-mini.local"; do
+              "would connect to mac-mini.local" "would turn sharing on" "would turn sharing off"; do
     grep -q "$wanted" "$dir/log.txt" || { echo "FAILED: the client's buttons: no \"$wanted\" in $dir/log.txt" >&2; exit 1; }
 done
 echo "first-use test passed: $ROOT"

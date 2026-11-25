@@ -158,7 +158,7 @@ public final class RemoteSession {
             self.pingTimer?.cancel()
             self.pingTimer = nil
             guard !self.finished else { return }
-            let text = error.map { Self.explain($0, legacy: key.isLegacy) } ?? L("连接已断开。", "Disconnected.")
+            let text = error.map { Self.explain($0, legacy: key.isLegacy) } ?? L("已断开连接。", "Disconnected.")
             let said = self.welcomed ? nil : self.refused
             // An orderly close in answer to the hello is a refusal even when
             // the reason did not arrive: hosts before protocol 4 hang up
@@ -212,6 +212,8 @@ public final class RemoteSession {
             switch code {
             case .ECONNREFUSED: return L("对方 Mac 上的 Ferry Host 没有在运行。", "Ferry Host isn't running on the other Mac.")
             case .ETIMEDOUT, .EHOSTUNREACH, .ENETUNREACH, .EHOSTDOWN: return L("连不上对方 Mac，请确认两台 Mac 在同一个网络。", "Can't reach the other Mac. Check that both Macs are on the same network.")
+            case .ENETDOWN: return L("此 Mac 未连接到网络。", "This Mac isn't connected to a network.")
+            case .ECONNRESET, .ECONNABORTED, .EPIPE, .ENOTCONN: return L("与另一台 Mac 的连接已中断。", "The connection to the other Mac was interrupted.")
             default: break
             }
         }
@@ -221,7 +223,9 @@ public final class RemoteSession {
                 : L("对方 Mac 不再认这台 Mac 的配对，可能已在那边移除。点「配对」重新配对。", "The other Mac no longer accepts this Mac's pairing; it may have been removed there. Click Pair to pair again.")
         }
         if case NWError.dns = error { return L("找不到这台 Mac，请检查主机名。", "Can't find this Mac. Check the host name.") }
-        return L("连接已断开：\(error.localizedDescription)", "Disconnected: \(error.localizedDescription)")
+        // The system's own description is in English whatever the
+        // interface's language; it is in the log (net: closed …).
+        return L("已断开连接。", "Disconnected.")
     }
 
     // MARK: Receiving (network queue)

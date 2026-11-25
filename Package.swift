@@ -7,7 +7,7 @@ let package = Package(
     name: "Ferry",
     platforms: [.macOS(.v15)],
     dependencies: [
-        // Updates for the two Mac apps.
+        // Updates for the Mac app (Ferry Host is updated with it).
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
     ],
     targets: [
@@ -17,8 +17,9 @@ let package = Package(
         .target(name: "FerryKit"),
         // What every client shares: the connection to a host, decoding, sound.
         .target(name: "FerryClientKit", dependencies: ["FerryKit"]),
-        // Runs on the Mac that owns the windows.
-        .executableTarget(name: "FerryHost", dependencies: ["FerryKit", "FerryPrivate", sparkle]),
+        // Runs on the Mac that owns the windows: Ferry Host, which Ferry
+        // carries inside its bundle and starts once sharing is on.
+        .executableTarget(name: "FerryHost", dependencies: ["FerryKit", "FerryPrivate"]),
         // Runs on the Mac you sit at.
         .executableTarget(name: "Ferry", dependencies: ["FerryKit", "FerryClientKit", sparkle]),
         // One icon in the Dock for one remote app; started by Ferry, which

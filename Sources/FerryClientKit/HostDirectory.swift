@@ -362,8 +362,12 @@ public extension PairingClient {
             return L("\(host) 上没有在等配对：Ferry Host 没有运行，或者版本太旧。", "\(host) isn't waiting to pair: Ferry Host isn't running there, or it's too old.")
         case NWError.posix(let code) where [.ETIMEDOUT, .EHOSTUNREACH, .ENETUNREACH, .EHOSTDOWN].contains(code):
             return L("连不上 \(host)，请确认两台 Mac 在同一个网络。", "Can't reach \(host). Check that both Macs are on the same network.")
+        case NWError.posix(.ENETDOWN):
+            return L("此 Mac 未连接到网络。", "This Mac isn't connected to a network.")
         default:
-            return L("没有配对成功：\(error.localizedDescription)", "Pairing failed: \(error.localizedDescription)")
+            // The system's description is in English; it is in the log.
+            Log.error("pairing: \(error)")
+            return L("配对失败，请重试。", "Pairing failed. Try again.")
         }
     }
 }

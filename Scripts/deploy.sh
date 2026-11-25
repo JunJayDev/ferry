@@ -1,7 +1,12 @@
 #!/bin/bash
-# Copies the host (and the probe) to the other Mac and restarts the host there.
+# Copies Ferry (with Ferry Host inside) and the probe to the other Mac and
+# turns sharing that Mac's windows on there, which starts Ferry Host now and
+# at every login.
 #
 #   Scripts/deploy.sh [ssh-host] [-- host args...]     default ssh host: mini
+#
+# Host args, when given, start Ferry Host with them this once (for example
+# --pairing-signal); at the next login it starts without them.
 #
 # Also makes sure both Macs hold the same shared secret.
 #
@@ -9,6 +14,9 @@
 # build's (the switch to com.whyeung.ferry.host): macOS would then ask for
 # Screen Recording and Accessibility again on the other Mac, where nobody may
 # be. FERRY_SWITCH_IDENTIFIERS=1 does it anyway, with someone at that Mac.
+#
+# A stand-alone ~/Applications/Ferry Host.app from before Ferry carried it is
+# quit and moved to that Mac's Trash.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -26,25 +34,48 @@ ssh "$REMOTE" 'mkdir -p "$HOME/Library/Application Support/Ferry" "$HOME/Applica
 scp -q -p "$SUPPORT/secret" "$REMOTE:Library/Application Support/Ferry/secret"
 ssh "$REMOTE" 'chmod 600 "$HOME/Library/Application Support/Ferry/secret"'
 
-NEW_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/Ferry Host.app/Contents/Info.plist")
-OLD_ID=$(ssh "$REMOTE" "/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \"\$HOME/Applications/Ferry Host.app/Contents/Info.plist\" 2>/dev/null" || true)
+HELPER_PATH="Ferry.app/Contents/Library/LoginItems/Ferry Host.app"
+NEW_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/$HELPER_PATH/Contents/Info.plist")
+# The host there now: inside Ferry, or stand-alone from before.
+OLD_ID=$(ssh "$REMOTE" "for app in \"\$HOME/Applications/$HELPER_PATH\" \"\$HOME/Applications/Ferry Host.app\"; do
+    /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \"\$app/Contents/Info.plist\" 2>/dev/null && break; done" || true)
 if [ -n "$OLD_ID" ] && [ "$OLD_ID" != "$NEW_ID" ] && [ "${FERRY_SWITCH_IDENTIFIERS:-0}" != 1 ]; then
     echo "The host on $REMOTE is $OLD_ID, this build is $NEW_ID: its permissions would have to be" \
         "granted again there. Run with FERRY_SWITCH_IDENTIFIERS=1 when someone is at that Mac." >&2
     exit 1
 fi
 
-rsync -a --delete "build/Ferry Host.app" "build/Ferry Probe.app" "$REMOTE:Applications/"
+# Quit the running host: the one macOS started as Ferry's login item, and one
+# opened otherwise (by `open`, or a stand-alone one). SIGTERM ends it as Quit
+# in its menu does.
+stop_host() {
+    ssh "$REMOTE" "launchctl kill SIGTERM gui/\$(id -u)/$NEW_ID 2>/dev/null; pkill -x FerryHost;
+        for i in \$(seq 1 20); do pgrep -qx FerryHost || launchctl print gui/\$(id -u)/$NEW_ID 2>/dev/null | grep -q 'pid =' || break; sleep 0.25; done" || true
+}
+stop_host
+if ssh "$REMOTE" '[ -d "$HOME/Applications/Ferry Host.app" ]'; then
+    ssh "$REMOTE" 'mv "$HOME/Applications/Ferry Host.app" "$HOME/.Trash/Ferry Host $(date +%Y%m%d-%H%M%S).app"'
+    echo "moved the stand-alone ~/Applications/Ferry Host.app on $REMOTE to its Trash;" \
+        "remove it from Login Items in System Settings there if it is still listed"
+fi
 
-# Quit the running host, then start the new one inside the logged-in session.
-# It registers itself to start at login (FERRY_LOGIN_ITEM=off to not).
-ARGS=" --login-item ${FERRY_LOGIN_ITEM:-on}"
-for a in "$@"; do ARGS="$ARGS $(printf '%q' "$a")"; done
-ssh "$REMOTE" "pkill -x FerryHost; sleep 0.5; open -g \"\$HOME/Applications/Ferry Host.app\" ${ARGS:+--args$ARGS}"
+rsync -a --delete build/Ferry.app "build/Ferry Probe.app" "$REMOTE:Applications/"
+
+# Sharing on, from inside the logged-in session (`open`): Ferry registers
+# Ferry Host as its login item, and macOS starts it.
+ssh "$REMOTE" 'open -n -g -j "$HOME/Applications/Ferry.app" --args --sharing on'
+sleep 4
+if [ $# -gt 0 ]; then
+    ARGS=""
+    for a in "$@"; do ARGS="$ARGS $(printf '%q' "$a")"; done
+    stop_host
+    ssh "$REMOTE" "open -g \"\$HOME/Applications/$HELPER_PATH\" --args$ARGS"
+fi
+STATE=$(ssh "$REMOTE" '"$HOME/Applications/Ferry.app/Contents/MacOS/Ferry" --sharing status' || true)
 # Tell the client on this Mac where the host is.
 HOSTNAME=$(ssh -G "$REMOTE" | awk '/^hostname /{print $2}')
 # Under the identifier of the client installed here, else of this build's.
 CLIENT=/Applications/Ferry.app
 [ -d "$CLIENT" ] || CLIENT=build/Ferry.app
 defaults write "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$CLIENT/Contents/Info.plist")" host "$HOSTNAME"
-echo "deployed to $REMOTE ($HOSTNAME) and restarted Ferry Host"
+echo "deployed to $REMOTE ($HOSTNAME); sharing there: $STATE"

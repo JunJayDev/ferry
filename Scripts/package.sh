@@ -1,17 +1,18 @@
 #!/bin/bash
-# Makes a release of the two Mac apps in build/dist/:
+# Makes a release of the Mac app in build/dist/:
 #
-#   Ferry-<version>.dmg, Ferry-Host-<version>.dmg   each app with a link to /Applications
-#   ferry-appcast.xml, ferry-host-appcast.xml       the update feeds, signed with the update key
+#   Ferry-<version>.dmg     Ferry (with Ferry Host inside) and a link to /Applications
+#   ferry-appcast.xml       the update feed, signed with the update key
 #
-# All four go to $FERRY_DOWNLOADS (Support/Release.conf), side by side; the
-# apps look for updates there.
+# Both go to $FERRY_DOWNLOADS (Support/Release.conf), side by side; Ferry
+# looks for updates there. Ferry Host has no feed of its own: it is updated
+# with the Ferry it lives in.
 #
 #   Scripts/package.sh
 #   FERRY_NOTARY_PROFILE=<profile> Scripts/package.sh
 #
-# The apps are signed for distribution: Developer ID, hardened runtime,
-# secure timestamp. With a notary profile the apps and the disk images are
+# The app is signed for distribution: Developer ID, hardened runtime,
+# secure timestamp. With a notary profile the app and the disk image are
 # also notarized by Apple and stapled, so that they open on another Mac
 # without a warning. That uploads them to Apple. <profile> is a notarytool
 # keychain profile, made once with
@@ -24,6 +25,12 @@
 # FERRY_SIGN_IDENTITY=- signs ad-hoc and without a timestamp: a package for
 # trying the update on this Mac only (Scripts/update-test.sh), never for
 # anyone else.
+#
+# FERRY_SIGN_TIMESTAMP=none leaves the secure timestamp out of a Developer ID
+# signature (nothing goes to Apple): also for tests on this Mac only. Sparkle
+# installs an update only when its signature matches the installed app's, and
+# two ad-hoc signatures never match, so the update test installs Developer
+# ID packages made this way.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source Support/Release.conf
@@ -45,6 +52,12 @@ if [ "$IDENTITY" = - ]; then
     [ -n "${FERRY_NOTARY_PROFILE:-}" ] && { echo "An ad-hoc signature cannot be notarized." >&2; exit 1; }
 else
     SIGNING=(--options runtime --timestamp)
+    DMG_TIMESTAMP=--timestamp
+    if [ "${FERRY_SIGN_TIMESTAMP:-}" = none ]; then
+        SIGNING=(--options runtime --timestamp=none)
+        DMG_TIMESTAMP=--timestamp=none
+        [ -n "${FERRY_NOTARY_PROFILE:-}" ] && { echo "Notarization needs a secure timestamp." >&2; exit 1; }
+    fi
 fi
 if [ -n "${FERRY_SPARKLE_KEY_FILE:-}" ]; then
     KEY=(--ed-key-file "$FERRY_SPARKLE_KEY_FILE")
@@ -67,60 +80,52 @@ notarize() { # <file to submit>
     xcrun notarytool submit "$1" --keychain-profile "$FERRY_NOTARY_PROFILE" --wait
 }
 
-# <app name> <file name> <appcast name>
-package() {
-    local name=$1 file=$2 feed=$3
-    local work
-    work=$(mktemp -d "${TMPDIR:-/tmp}/ferry-package.XXXXXX")
-    mkdir -p "$work/dmg" "$work/feed"
-    local app="$work/dmg/$name.app"
-    rsync -a "build/$name.app" "$work/dmg/"
+work=$(mktemp -d "${TMPDIR:-/tmp}/ferry-package.XXXXXX")
+mkdir -p "$work/dmg" "$work/feed"
+app="$work/dmg/Ferry.app"
+rsync -a build/Ferry.app "$work/dmg/"
 
-    # From the inside out: what the app starts, Sparkle's parts, the app.
-    for helper in "$app/Contents/Helpers/"*; do
-        [ -f "$helper" ] && sign "$helper"
-    done
-    local fw="$app/Contents/Frameworks/Sparkle.framework"
-    if [ -d "$fw" ]; then
-        sign "$fw/Versions/B/Autoupdate"
-        sign "$fw/Versions/B/Updater.app"
-        sign "$fw"
-    fi
-    # Ferry records the microphone for the other Mac's apps.
-    if [ "$name" = Ferry ]; then
-        sign "$app" --entitlements Support/Client.entitlements
-    else
-        sign "$app"
-    fi
-    codesign --verify --deep --strict "$app"
+# From the inside out: Ferry Host, the Dock tiles' program, Sparkle's parts,
+# then Ferry. Ferry records the microphone for the other Mac's apps.
+sign "$app/Contents/Library/LoginItems/Ferry Host.app"
+for helper in "$app/Contents/Helpers/"*; do
+    [ -f "$helper" ] && sign "$helper"
+done
+fw="$app/Contents/Frameworks/Sparkle.framework"
+sign "$fw/Versions/B/Autoupdate"
+sign "$fw/Versions/B/Updater.app"
+sign "$fw"
+sign "$app" --entitlements Support/Client.entitlements
+codesign --verify --deep --strict "$app"
+# Ferry Host is never updated by itself.
+if /usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$app/Contents/Library/LoginItems/Ferry Host.app/Contents/Info.plist" >/dev/null 2>&1; then
+    echo "Ferry Host must not have an update feed" >&2
+    exit 1
+fi
 
-    if [ -n "${FERRY_NOTARY_PROFILE:-}" ]; then
-        ditto -c -k --keepParent "$app" "$work/notarize.zip"
-        notarize "$work/notarize.zip"
-        xcrun stapler staple "$app"
-    fi
+if [ -n "${FERRY_NOTARY_PROFILE:-}" ]; then
+    ditto -c -k --keepParent "$app" "$work/notarize.zip"
+    notarize "$work/notarize.zip"
+    xcrun stapler staple "$app"
+fi
 
-    local dmg="$OUT/$file-$FERRY_VERSION.dmg"
-    ln -s /Applications "$work/dmg/Applications"
-    hdiutil create -quiet -volname "$name $FERRY_VERSION" -srcfolder "$work/dmg" -format UDZO -ov "$dmg"
-    if [ "$IDENTITY" != - ]; then
-        codesign --force --timestamp --sign "$IDENTITY" "$dmg"
-    fi
-    if [ -n "${FERRY_NOTARY_PROFILE:-}" ]; then
-        notarize "$dmg"
-        xcrun stapler staple "$dmg"
-    fi
+dmg="$OUT/Ferry-$FERRY_VERSION.dmg"
+ln -s /Applications "$work/dmg/Applications"
+hdiutil create -quiet -volname "Ferry $FERRY_VERSION" -srcfolder "$work/dmg" -format UDZO -ov "$dmg"
+if [ "$IDENTITY" != - ]; then
+    codesign --force "$DMG_TIMESTAMP" --sign "$IDENTITY" "$dmg"
+fi
+if [ -n "${FERRY_NOTARY_PROFILE:-}" ]; then
+    notarize "$dmg"
+    xcrun stapler staple "$dmg"
+fi
 
-    # The feed lists this release only: its disk image is the one next to it.
-    cp "$dmg" "$work/feed/"
-    "$SPARKLE_BIN/generate_appcast" "${KEY[@]}" --download-url-prefix "$FERRY_DOWNLOADS/" \
-        --maximum-deltas 0 -o "$work/feed/appcast.xml" "$work/feed" > "$work/appcast.log" 2>&1 \
-        || { cat "$work/appcast.log" >&2; exit 1; }
-    cp "$work/feed/appcast.xml" "$OUT/$feed"
-    echo "packaged: $dmg, $OUT/$feed"
-}
-
-package "Ferry Host" Ferry-Host ferry-host-appcast.xml
-package "Ferry" Ferry ferry-appcast.xml
+# The feed lists this release only: its disk image is the one next to it.
+cp "$dmg" "$work/feed/"
+"$SPARKLE_BIN/generate_appcast" "${KEY[@]}" --download-url-prefix "$FERRY_DOWNLOADS/" \
+    --maximum-deltas 0 -o "$work/feed/appcast.xml" "$work/feed" > "$work/appcast.log" 2>&1 \
+    || { cat "$work/appcast.log" >&2; exit 1; }
+cp "$work/feed/appcast.xml" "$OUT/ferry-appcast.xml"
+echo "packaged: $dmg, $OUT/ferry-appcast.xml"
 echo "release $FERRY_VERSION ($FERRY_BUILD) in $OUT/; it goes to $FERRY_DOWNLOADS/"
 [ -n "${FERRY_NOTARY_PROFILE:-}" ] || echo "not notarized: another Mac will refuse to open these until FERRY_NOTARY_PROFILE is given"

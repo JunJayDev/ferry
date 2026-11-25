@@ -188,7 +188,9 @@ public final class MicrophoneSender {
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
-            return fail(L("麦克风没有打开：\(error.localizedDescription)", "Couldn't open the microphone: \(error.localizedDescription)"))
+            // The system's description is in English; it goes to the log.
+            Log.error("mic: the engine would not start: \(error)")
+            return fail(L("无法使用麦克风。", "Unable to use the microphone."))
         }
         self.engine = engine
         if processing { remoteSound?.playThrough(engine) }

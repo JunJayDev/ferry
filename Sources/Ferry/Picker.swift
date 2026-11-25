@@ -55,6 +55,11 @@ final class PickerModel: ObservableObject {
     /// and the way to a Mac on another network.
     @Published var showingAddress = false
     @Published var showingTailscale = false
+    /// The row for sharing this Mac's own windows is open; whether sharing
+    /// is on (Sharing), and whether this build can share at all.
+    @Published var showingShare = false
+    @Published var sharing = false
+    @Published var canShare = true
     /// The "?" popovers.
     @Published var showingHelp = false
     @Published var showingTailscaleHelp = false
@@ -109,6 +114,8 @@ final class PickerModel: ObservableObject {
     var onSearchAgain: (() -> Void)?
     /// Opens a page of Ferry's website.
     var onOpenWebsite: ((URL) -> Void)?
+    /// Turns sharing this Mac's windows on or off.
+    var onShare: ((Bool) -> Void)?
 
     /// What the part of the list for this network shows.
     var nearby: HostSearch.Nearby {
@@ -392,7 +399,7 @@ private struct Chooser: View {
                 } title: {
                     L("选择一台 Mac", "Choose a Mac")
                 } line: {
-                    L("以下是已发现并正在运行 Ferry Host 的 Mac。", "These Macs are running Ferry Host.")
+                    L("以下 Mac 正在共享其窗口。", "These Macs are sharing their windows.")
                 }
             case .choose:
                 Hero {
@@ -401,7 +408,7 @@ private struct Chooser: View {
                 } title: {
                     L("正在查找 Mac…", "Looking for Macs…")
                 } line: {
-                    L("另一台 Mac 必须已打开 Ferry Host。", "Ferry Host must be open on the other Mac.")
+                    L("另一台 Mac 必须在 Ferry 中打开窗口共享。", "Window sharing must be turned on in Ferry on the other Mac.")
                 }
             case .localNetworkDenied:
                 Hero {
@@ -423,8 +430,8 @@ private struct Chooser: View {
                     model.guide == .notFound ? L("未找到已配对的 Mac", "Paired Mac Not Found") : L("未找到 Mac", "No Macs Found")
                 } line: {
                     model.guide == .notFound
-                        ? L("请检查已配对的 Mac 是否已开机、正在运行 Ferry Host，并处于同一网络。", "Check that your paired Mac is on, running Ferry Host, and on the same network.")
-                        : L("在另一台 Mac 上打开 Ferry Host 后，它会显示在这里。", "Open Ferry Host on the other Mac and it will appear here.")
+                        ? L("请检查已配对的 Mac 是否已开机、已在 Ferry 中打开窗口共享，并处于同一网络。", "Check that your paired Mac is on, sharing its windows in Ferry, and on the same network.")
+                        : L("在另一台 Mac 上打开 Ferry 并打开“共享这台 Mac 的窗口”后，它会显示在这里。", "Open Ferry on the other Mac and turn on “Share This Mac’s Windows”. It will appear here.")
                 } actions: {
                     HStack(spacing: 8) {
                         Button(L("重新查找", "Search Again")) { model.onSearchAgain?() }
@@ -439,9 +446,9 @@ private struct Chooser: View {
 
     @ViewBuilder private var noneHelp: some View {
         if model.guide == .notFound {
-            HelpLine("power", L("已配对的 Mac 必须保持开机、唤醒状态，并运行 Ferry Host。", "The paired Mac must be on, awake, and running Ferry Host."))
+            HelpLine("power", L("已配对的 Mac 必须保持开机和唤醒状态，并已打开窗口共享。", "The paired Mac must be on, awake, and sharing its windows."))
         } else {
-            HelpLine("arrow.down.circle", L("请在你想使用其窗口的 Mac 上安装并打开 Ferry Host。", "Install and open Ferry Host on the Mac whose windows you want to use."))
+            HelpLine("arrow.down.circle", L("请在你想使用其窗口的 Mac 上安装 Ferry，并打开“共享这台 Mac 的窗口”。", "Install Ferry on the Mac whose windows you want to use, then turn on “Share This Mac’s Windows”."))
         }
         HelpLine("wifi", L("两台 Mac 必须位于同一网络。如需连接位于其他网络的 Mac，请使用下方的 Tailscale。", "Both Macs must be on the same network. For a Mac on another network, use Tailscale below."))
         HelpLine("keyboard", L("你也可以输入另一台 Mac 的主机名（例如 Mac-mini.local）或 IP 地址。", "You can also enter the other Mac's hostname (for example, Mac-mini.local) or IP address."))
@@ -527,10 +534,47 @@ private struct MoreRows: View {
                     .padding(.bottom, 14)
                     .transition(.opacity)
             }
+            // The other way round: this Mac lends its windows.
+            if model.canShare {
+                Rectangle().fill(MacLook.hairline).frame(height: 1).padding(.leading, 50)
+                row(symbol: "macwindow.on.rectangle", title: L("共享这台 Mac 的窗口", "Share this Mac's windows"), open: $model.showingShare) {
+                    if model.sharing {
+                        HStack(spacing: 5) {
+                            Circle().fill(MacLook.success).frame(width: 6, height: 6)
+                            Text(L("已打开", "On"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if model.showingShare {
+                    sharePanel
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 14)
+                        .transition(.opacity)
+                }
+            }
         }
         .cardSurface()
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showingAddress)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showingTailscale)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showingShare)
+    }
+
+    private var sharePanel: some View {
+        HStack(spacing: 8) {
+            Text(L("打开后，另一台 Mac 上的 Ferry 可以使用这台 Mac 的窗口。", "When on, Ferry on another Mac can use this Mac's windows."))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Toggle("", isOn: Binding(get: { model.sharing }, set: { model.onShare?($0) }))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .labelsHidden()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 34)
     }
 
     private func row<Trailing: View>(symbol: String, title: String, open: Binding<Bool>,
@@ -700,7 +744,7 @@ struct TailscaleAdvice {
             if !online.isEmpty {
                 let names = online.joined(separator: L("、", ", "))
                 status = L("\(names) 无响应。", "No response from \(names).")
-                detail = L("Tailscale 已连接，且 \(names) 在线，但 Ferry Host 未响应。请检查对方是否正在运行最新版本的 Ferry Host。", "Tailscale is connected and \(names) can be seen online, but Ferry Host is not responding. Check that Ferry Host is running and up to date.")
+                detail = L("Tailscale 已连接，且 \(names) 在线，但 Ferry 未响应。请检查对方是否已打开窗口共享，并已将 Ferry 更新至最新版本。", "Tailscale is connected and \(names) can be seen online, but Ferry is not responding. Check that window sharing is turned on and Ferry is up to date.")
             } else if !macs.isEmpty {
                 let names = macs.map(\.name).joined(separator: L("、", ", "))
                 status = L("\(names) 当前离线。", "Offline: \(names).")

@@ -50,12 +50,12 @@
 
 <table>
 <tr>
-<td width="40%" valign="middle"><h3>1&ensp;安装 Ferry Host</h3>在存放窗口的 Mac 上安装 Ferry Host。首次运行时，设置窗口会引导您授予所需的两项权限。</td>
+<td width="40%" valign="middle"><h3>1&ensp;打开窗口共享</h3>在有窗口的 Mac 上安装 Ferry，并打开“共享这台 Mac 的窗口”。首次开启时，Ferry Host 的设置窗口会引导你授予所需的两项权限。</td>
 <td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/setup-zh-dark.png"><img src=".github/assets/setup-zh-light.png" alt="Ferry Host 的首次设置窗口，用于请求两项 macOS 权限" width="440"></picture></td>
 </tr>
 <tr>
 <td width="40%" valign="middle"><h3>2&ensp;打开 Ferry</h3>在您面前的 Mac 上打开 Ferry，从附近的 Mac 列表中选择另一台 Mac，或手动输入其主机名或 IP 地址。</td>
-<td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/choose-zh-dark.png"><img src=".github/assets/choose-zh-light.png" alt="Ferry 显示附近运行 Ferry Host 的 Mac 列表" width="440"></picture></td>
+<td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/choose-zh-dark.png"><img src=".github/assets/choose-zh-light.png" alt="Ferry 显示附近正在共享窗口的 Mac 列表" width="440"></picture></td>
 </tr>
 <tr>
 <td width="40%" valign="middle"><h3>3&ensp;配对并选择窗口</h3>核对两台 Mac 上显示的六位配对码一致后，在另一台 Mac 上点击「允许」。随后点击列表中的任意窗口即可将其带过来。</td>
@@ -67,7 +67,7 @@
 
 ## iPhone 与 iPad 版
 
-独立的 Ferry iPhone 与 iPad 应用即将登陆 App Store。它采用同样的方式与 Ferry Host 配对；在手机上不会显示缩小后的整个 Mac 屏幕，而是由 Mac 按设备尺寸重新调整窗口，使文字保持与在 Mac 上相近的大小。单指即可操作应用，双指用于调整视图，并支持画中画。该版本为付费闭源应用，售价与发布日期尚未确定。
+独立的 iPhone 与 iPad 版 Ferry 即将登陆 App Store。它采用同样的方式与已打开窗口共享的 Mac 配对；在手机上不会把整个 Mac 屏幕缩小显示，而是由 Mac 按设备尺寸重新调整每个窗口，让文字保持与在 Mac 上相近的大小。单指即可操作应用，双指用于调整视图，并支持画中画。该版本为付费闭源应用，售价与发布日期尚未确定。
 
 <img alt="即将登陆 App Store" src="https://img.shields.io/badge/%E5%8D%B3%E5%B0%86%E7%99%BB%E9%99%86%20App%20Store-0b6f86?style=flat-square&logo=apple&logoColor=white">
 
@@ -125,7 +125,7 @@ Ferry Host 使用了少量 macOS 私有接口，主要用于创建虚拟显示�
 <summary><b>应用如何更新？</b></summary>
 <br>
 
-两款应用均通过 Sparkle 自动更新。Ferry 大约每天检查一次，并在安装前征求您的确认；Ferry Host 同样大约每天检查一次，发现更新后会自动下载，并在没有设备连接时立即安装。
+Ferry 通过 Sparkle 自动更新，大约每天检查一次，并在安装前询问。如果一台 Mac 只用来共享窗口、平时不会打开 Ferry，它会在后台每天检查一次，自动下载并安装更新，在没有设备连接时切换到新版本。
 
 </details>
 
@@ -141,7 +141,7 @@ Ferry Host 使用了少量 macOS 私有接口，主要用于创建虚拟显示�
 <summary><b>Ferry 收费吗？</b></summary>
 <br>
 
-Mac 版的 Ferry 与 Ferry Host 均免费且开源，采用 GPL-3.0 协议。即将推出的 iPhone 与 iPad 版 Ferry 将在 App Store 付费发售，售价与发布日期尚未确定。
+Mac 版 Ferry 免费且开源，采用 GPL-3.0 许可证。即将推出的 iPhone 与 iPad 版 Ferry 将在 App Store 付费发售，售价与发布日期尚未确定。
 
 </details>
 

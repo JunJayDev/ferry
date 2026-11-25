@@ -574,26 +574,35 @@ final class RealSetup: SetupSystem {
 
     func openWebsite(_ url: URL) { NSWorkspace.shared.open(url) }
 
-    func relaunch() {
+    func relaunch() { Self.reopen() }
+
+    /// Quits, and opens the app again from its place once it is gone: for
+    /// a permission that takes effect only then, and for a Ferry Host whose
+    /// bundle an update has replaced.
+    ///
+    /// The new one is opened first, as a process of its own, and waits for
+    /// this one to be gone (`--after <pid>`, in main.swift). A helper process
+    /// that waited and then opened it would not survive: launchd ends the
+    /// other processes of an app's job when the app quits. A test run's home
+    /// folder (CFFIXED_USER_HOME) goes along.
+    static func reopen() {
         let bundle = Bundle.main.bundleURL
         // Run outside a bundle (swift run), there is nothing to open again.
-        if bundle.pathExtension == "app" {
-            let task = Process()
-            task.executableURL = URL(fileURLWithPath: "/bin/sh")
-            task.arguments = ["-c", Self.reopenScript(pid: ProcessInfo.processInfo.processIdentifier), bundle.path]
-            do {
-                try task.run()
-                Log.info("setup: quitting, to be opened again")
-            } catch {
-                Log.error("setup: cannot arrange to be opened again: \(error)")
-            }
+        guard bundle.pathExtension == "app" else { return NSApp.terminate(nil) }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        configuration.activates = false
+        configuration.arguments = ["--after", String(ProcessInfo.processInfo.processIdentifier)]
+        if let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] {
+            configuration.environment = ["CFFIXED_USER_HOME": home]
         }
-        NSApp.terminate(nil)
-    }
-
-    /// Waits for this process to be gone, then opens the app at `$0`.
-    static func reopenScript(pid: Int32) -> String {
-        "while /bin/kill -0 \(pid) 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$0\""
+        // Its launch counts as done only once it has stopped waiting, so
+        // this one does not wait for that.
+        NSWorkspace.shared.openApplication(at: bundle, configuration: configuration) { _, error in
+            if let error { Log.error("setup: cannot open a new Ferry Host: \(error)") }
+        }
+        Log.info("setup: quitting; a new one waits for this one")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSApp.terminate(nil) }
     }
 
     var computerName: String { DeviceIdentity.localName }
@@ -689,7 +698,7 @@ final class MadeUpSetup: SetupSystem {
     }
 
     func relaunch() {
-        Log.info("setup-test: would quit and open \(Bundle.main.bundleURL.path) again: /bin/sh -c '\(RealSetup.reopenScript(pid: ProcessInfo.processInfo.processIdentifier))'")
+        Log.info("setup-test: would quit and open \(Bundle.main.bundleURL.path) again (a new one, --after \(ProcessInfo.processInfo.processIdentifier))")
         NSApp.terminate(nil)
     }
 

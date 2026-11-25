@@ -9,6 +9,16 @@ if CommandLine.arguments.contains("--version") {
     exit(0)
 }
 
+// `--sharing on|off|status`: Ferry Host's login item, then quit
+// (`Sharing.command`). Ferry Host asks for the status often; only a change
+// goes into the log.
+if let i = CommandLine.arguments.firstIndex(of: "--sharing") {
+    let argument = CommandLine.arguments.count > i + 1 ? CommandLine.arguments[i + 1] : ""
+    Log.echo = false
+    if argument != "status" { Log.configure(name: "client") }
+    Sharing.command(argument)
+}
+
 Log.configure(name: "client")
 Log.echo = isatty(STDERR_FILENO) != 0
 Log.info("Ferry \(AppBundle.version)")
@@ -20,6 +30,15 @@ if CommandLine.arguments.contains("--update-test") {
 }
 
 let app = NSApplication.shared
+// `--update-in-background`: Sparkle alone, with no window and no Dock icon
+// (`QuietUpdate`); what Ferry Host runs on a Mac that only shares its windows.
+if CommandLine.arguments.contains("--update-in-background") {
+    app.setActivationPolicy(.accessory)
+    let quiet = QuietUpdate()
+    app.delegate = quiet
+    app.run()
+    exit(0)
+}
 // `--appearance light|dark`, for tests that look at both whatever this Mac uses.
 if let i = CommandLine.arguments.firstIndex(of: "--appearance"), CommandLine.arguments.count > i + 1 {
     app.appearance = NSAppearance(named: CommandLine.arguments[i + 1] == "dark" ? .darkAqua : .aqua)

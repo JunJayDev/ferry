@@ -5,20 +5,22 @@ import SwiftUI
 /// What the Mac apps' own screens are made of: the setup window, the list
 /// before a host is chosen, the window list.
 ///
-/// The icon's sea is the only colour of Ferry's own (the website's deep
-/// teal); everything else is a cool grey that leans its way. One prominent
-/// button per screen, in that teal; symbols stand in tinted rounded squares;
-/// state is shown by a check, a pulse or a badge rather than a sentence.
+/// The window and its cards are the system's own colours (the owner,
+/// 2026-11-25: no colour scheme of our own on the main screens). The icon's
+/// sea, the website's deep teal, is the one colour of Ferry's own: the one
+/// prominent button per screen, symbols in tinted rounded squares, badges,
+/// the ring of a window that is here.
 public enum MacLook {
     /// Symbols, rings, links: the website's `--accent`.
     public static let accent = dynamic(light: (0x0b, 0x6f, 0x86), dark: (0x5a, 0xc0, 0xd3))
     /// Behind white words on a button: one colour dark enough to read on in
     /// either appearance, as in the iPhone app.
     public static let action = Color(red: 0.040, green: 0.450, blue: 0.545)
-    /// The ground of a window: the website's `--bg`.
-    public static let ground = dynamic(light: (0xee, 0xf2, 0xf4), dark: (0x0a, 0x14, 0x1a))
-    /// What stands on it: a card. The website's `--surface`.
-    public static let surface = dynamic(light: (0xff, 0xff, 0xff), dark: (0x13, 0x21, 0x2a))
+    /// The ground of a window: the system's window background.
+    public static let ground = Color(nsColor: .windowBackgroundColor)
+    /// What stands on it: a card, a field. The system's colour for content
+    /// on a window (white in light, a lighter grey in dark).
+    public static let surface = Color(nsColor: .controlBackgroundColor)
     /// A line where two surfaces meet.
     public static let hairline = Color.primary.opacity(0.08)
     public static let success = Color(nsColor: .systemGreen)

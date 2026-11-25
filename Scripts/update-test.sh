@@ -5,36 +5,45 @@
 #
 # Makes an update key for this run only (a file, never the keychain), packages
 # an older release (0.9.0, build 900) and a newer one (0.9.1, build 901) with
-# Scripts/package.sh, signed ad-hoc, and serves the newer one's disk images
-# and appcasts on 127.0.0.1. Then, from the older release's apps:
+# Scripts/package.sh, signed with the Developer ID (see below), and serves the
+# newer one's disk image and appcast on 127.0.0.1. Each release must be one disk image and one feed,
+# with Ferry Host inside Ferry at the release's version and without a feed of
+# its own. Then, from the older release's Ferry:
 #
-# 1. Ferry (`--update-test`): the app menu's 检查更新… opens Sparkle's window,
-#    which must name 0.9.1. The app captures its own windows.
-# 2. Ferry Host (`--update-test`): while a device counts as connected, the
-#    menu's check downloads 0.9.1 and waits ("安装 0.9.1 并重新打开"); once
-#    none is, it installs by itself. The installed copy must then say 0.9.1.
+# 1. `--update-test`: the app menu's 检查更新… opens Sparkle's window, which
+#    must name 0.9.1. The app captures its own windows.
+# 2. A Mac that only shares its windows: sharing on, Ferry Host has Ferry
+#    look for updates in the background after 6 seconds (the test's
+#    `updateCheckDelay`, `defaults write com.whyeung.ferry.updatetest.host`);
+#    `Ferry --update-in-background` installs 0.9.1 without a window, and
+#    Ferry Host starts again from the new bundle. Ferry and Ferry Host must
+#    then both be 0.9.1. Sharing is turned off and the test settings are
+#    deleted at the end. This registers a login item under the test
+#    identifier for a moment (macOS may say so in a notification).
 #
-# The apps run under identifiers of their own (com.whyeung.ferry.updatetest),
-# so the real apps' settings and caches are not touched; Sparkle keeps what it
-# keeps under those (~/Library/Preferences/com.whyeung.ferry.updatetest*.plist,
-# ~/Library/Caches/com.whyeung.ferry.updatetest.host), the same files every
-# run. The logs go to a home folder of the run's own. The host opens no
-# listener and is not started again after installing. Everything else lands
-# in build/update-test/<time>/. At the end Scripts/build.sh builds the usual
-# apps again.
+# The app runs under identifiers of its own (com.whyeung.ferry.updatetest),
+# so the real app's settings and caches are not touched; Sparkle keeps what it
+# keeps under those (~/Library/Preferences/com.whyeung.ferry.updatetest.plist),
+# the same file every run. The logs go to a home folder of the run's own.
+# Everything else lands in build/update-test/<time>/. At the end
+# Scripts/build.sh builds the usual apps again.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PORT=${FERRY_UPDATE_PORT:-8765}
 RUN=build/update-test/$(date +%Y%m%d-%H%M%S)
-mkdir -p "$RUN"/{key,old,new,installed,home,client,host}
+mkdir -p "$RUN"/{key,old,new,installed,home,client}
 RUN=$(cd "$RUN" && pwd)
 OLD=0.9.0 OLD_BUILD=900 NEW=0.9.1 NEW_BUILD=901
 
 SERVER=
-HOST=
+SHARING=
 cleanup() {
     [ -n "$SERVER" ] && kill "$SERVER" 2>/dev/null || true
-    [ -n "$HOST" ] && kill "$HOST" 2>/dev/null || true
+    if [ -n "$SHARING" ]; then
+        CFFIXED_USER_HOME="$RUN/home" "$RUN/installed/Ferry.app/Contents/MacOS/Ferry" --sharing off > /dev/null 2>&1 || true
+        pkill -f "^$RUN/installed/Ferry.app/Contents/Library/LoginItems/" 2>/dev/null || true
+        defaults delete com.whyeung.ferry.updatetest.host 2>/dev/null || true
+    fi
     hdiutil detach -quiet "$RUN/mnt" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -50,73 +59,90 @@ export FERRY_ID=com.whyeung.ferry.updatetest
 # Earlier identifiers that never existed: nothing is copied from the real apps.
 export FERRY_FORMER_ID=$FERRY_ID.none FERRY_FORMER_HOST_ID=$FERRY_ID.host.none
 export FERRY_DOWNLOADS=http://127.0.0.1:$PORT
-export FERRY_SPARKLE_PUBLIC_KEY=$PUBLIC FERRY_SPARKLE_KEY_FILE=$RUN/key/private.b64 FERRY_SIGN_IDENTITY=-
+export FERRY_SPARKLE_PUBLIC_KEY=$PUBLIC FERRY_SPARKLE_KEY_FILE=$RUN/key/private.b64
+# Signed with this Mac's Developer ID, without a timestamp (nothing goes to
+# Apple): Sparkle installs only an update whose signature matches the
+# installed app's, which two ad-hoc signatures never do. Without one, ad-hoc,
+# and the background update (part 2) cannot install.
+IDENTITY=${FERRY_UPDATE_TEST_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Developer ID Application/{print $2; exit}')}
+export FERRY_SIGN_IDENTITY=${IDENTITY:--} FERRY_SIGN_TIMESTAMP=none
 FERRY_VERSION=$OLD FERRY_BUILD=$OLD_BUILD FERRY_DIST=$RUN/old Scripts/package.sh > "$RUN/package-old.log" 2>&1 \
     || { tail -20 "$RUN/package-old.log"; exit 1; }
 FERRY_VERSION=$NEW FERRY_BUILD=$NEW_BUILD FERRY_DIST=$RUN/new Scripts/package.sh > "$RUN/package-new.log" 2>&1 \
     || { tail -20 "$RUN/package-new.log"; exit 1; }
 
-# The older apps, taken out of their disk images as a person would.
-for dmg in "$RUN/old/Ferry-$OLD.dmg" "$RUN/old/Ferry-Host-$OLD.dmg"; do
-    hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUN/mnt" "$dmg"
-    ditto "$RUN/mnt/"*.app "$RUN/installed/$(basename "$RUN/mnt/"*.app)"
+RESULT=passed
+# One disk image and one feed per release; Ferry Host inside Ferry, at the
+# release's version, with no feed of its own.
+for release in "old:$OLD:$OLD_BUILD" "new:$NEW:$NEW_BUILD"; do
+    IFS=: read -r dir version build <<< "$release"
+    files=$(ls "$RUN/$dir" | tr '\n' ' ')
+    [ "$files" = "Ferry-$version.dmg ferry-appcast.xml " ] || { echo "FAILED: $dir release has $files" >&2; RESULT=failed; }
+    hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUN/mnt" "$RUN/$dir/Ferry-$version.dmg"
+    helper="$RUN/mnt/Ferry.app/Contents/Library/LoginItems/Ferry Host.app"
+    "$helper/Contents/MacOS/FerryHost" --version | tee "$RUN/host-version-$dir.txt"
+    grep -q "$version ($build)" "$RUN/host-version-$dir.txt" || { echo "FAILED: Ferry Host in the $dir release is not $version" >&2; RESULT=failed; }
+    if /usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$helper/Contents/Info.plist" >/dev/null 2>&1; then
+        echo "FAILED: Ferry Host in the $dir release has an update feed" >&2
+        RESULT=failed
+    fi
+    # The older Ferry, taken out of its disk image as a person would.
+    [ "$dir" = old ] && ditto "$RUN/mnt/Ferry.app" "$RUN/installed/Ferry.app"
     hdiutil detach -quiet "$RUN/mnt"
 done
 CLIENT_APP="$RUN/installed/Ferry.app"
-HOST_APP="$RUN/installed/Ferry Host.app"
 "$CLIENT_APP/Contents/MacOS/Ferry" --version | tee "$RUN/client-version-before.txt"
-"$HOST_APP/Contents/MacOS/FerryHost" --version | tee "$RUN/host-version-before.txt"
 
 python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$RUN/new" > "$RUN/server.log" 2>&1 &
 SERVER=$!
 sleep 1
 
-# 1. The client: the menu item, Sparkle's window.
+# The menu item, Sparkle's window.
 CFFIXED_USER_HOME="$RUN/home" "$CLIENT_APP/Contents/MacOS/Ferry" --update-test "$RUN/client" \
     > "$RUN/client/stderr.log" 2>&1 &
 CLIENT=$!
 wait $CLIENT || true
 cat "$RUN/client/result.json"
 
-# 2. The host: downloads while busy, installs once not.
-touch "$RUN/host/busy"
-# In Chinese whatever this Mac speaks: the checks below read the menu's texts.
-CFFIXED_USER_HOME="$RUN/home" "$HOST_APP/Contents/MacOS/FerryHost" --update-test "$RUN/host" -AppleLanguages "(zh-Hans)" \
-    > "$RUN/host/stderr.log" 2>&1 &
-HOST=$!
+grep -q "\"found\" : \"$NEW ($NEW_BUILD)\"" "$RUN/client/result.json" || { echo "FAILED: the client did not find $NEW" >&2; RESULT=failed; }
+
+# 2. A Mac that only shares its windows.
+HOST_ID=$FERRY_ID.host
+HELPER="$CLIENT_APP/Contents/Library/LoginItems/Ferry Host.app"
+STATUS="$RUN/home/Library/Application Support/Ferry/host-status.json"
+defaults write "$HOST_ID" updateCheckDelay -float 6
+defaults write "$HOST_ID" updateCheckInterval -float 3600
+defaults write "$HOST_ID" bundleCheckInterval -float 1
+SHARING=1
+# Opened first, with the run's home folder: the one macOS starts on
+# registering then quits (one Ferry Host from one place).
+open -g --env CFFIXED_USER_HOME="$RUN/home" "$HELPER"
 sleep 2
-echo '{"seq": 1, "press": "menu"}' > "$RUN/host/command.json"
+CFFIXED_USER_HOME="$RUN/home" "$CLIENT_APP/Contents/MacOS/Ferry" --sharing on | tee "$RUN/sharing.txt"
 for _ in $(seq 1 240); do
-    grep -q "安装 $NEW" "$RUN/host/states.jsonl" 2>/dev/null && break
-    sleep 0.25
-done
-sleep 3
-if grep -q "正在安装" "$RUN/host/states.jsonl"; then
-    echo "FAILED: the host installed while a device was connected" >&2
-    exit 1
-fi
-# The device goes.
-mv "$RUN/host/busy" "$RUN/host/was-busy"
-for _ in $(seq 1 120); do
-    kill -0 $HOST 2>/dev/null || break
-    sleep 0.25
-done
-HOST=
-for _ in $(seq 1 120); do
-    "$HOST_APP/Contents/MacOS/FerryHost" --version 2>/dev/null | grep -q "$NEW ($NEW_BUILD)" && break
+    python3 -c 'import json,os,sys; s=json.load(open(sys.argv[1])); os.kill(s["pid"], 0); sys.exit(0 if s.get("version") == sys.argv[2] else 1)' \
+        "$STATUS" "$NEW ($NEW_BUILD)" 2>/dev/null && break
     sleep 0.5
 done
-cat "$RUN/host/states.jsonl"
-"$HOST_APP/Contents/MacOS/FerryHost" --version | tee "$RUN/host-version-after.txt"
-
-RESULT=passed
-grep -q "\"found\" : \"$NEW ($NEW_BUILD)\"" "$RUN/client/result.json" || { echo "FAILED: the client did not find $NEW" >&2; RESULT=failed; }
-grep -q "$NEW ($NEW_BUILD)" "$RUN/host-version-after.txt" || { echo "FAILED: the host was not updated" >&2; RESULT=failed; }
+"$CLIENT_APP/Contents/MacOS/Ferry" --version | tee "$RUN/client-version-after.txt"
+cat "$STATUS"; echo
+grep -E "update(-in-background)?:|starting again" "$RUN/home/Library/Logs/Ferry/client.log" "$RUN/home/Library/Logs/Ferry/host.log" \
+    | sed "s|$RUN/home/Library/Logs/Ferry/||" | tee "$RUN/share-only.txt"
+grep -q "$NEW ($NEW_BUILD)" "$RUN/client-version-after.txt" || { echo "FAILED: Ferry was not updated in the background" >&2; RESULT=failed; }
+grep -q "\"version\":\"$NEW ($NEW_BUILD)\"" "$STATUS" || { echo "FAILED: Ferry Host did not start again at $NEW" >&2; RESULT=failed; }
+grep -q "update-in-background: installing; quitting (windows shown: 0)" "$RUN/share-only.txt" || { echo "FAILED: the background update showed a window or did not install" >&2; RESULT=failed; }
+# Still Ferry's login item in the new bundle.
+echo "after the update: $(CFFIXED_USER_HOME="$RUN/home" "$CLIENT_APP/Contents/MacOS/Ferry" --sharing status)" | tee -a "$RUN/sharing.txt"
+grep -q "after the update: enabled" "$RUN/sharing.txt" || { echo "FAILED: sharing is not on after the update" >&2; RESULT=failed; }
+CFFIXED_USER_HOME="$RUN/home" "$CLIENT_APP/Contents/MacOS/Ferry" --sharing off | tee -a "$RUN/sharing.txt"
+pkill -f "^$HELPER/" 2>/dev/null || true
+defaults delete "$HOST_ID" 2>/dev/null || true
+SHARING=
 echo "update test $RESULT: $RUN"
 
 kill "$SERVER" 2>/dev/null || true
 SERVER=
 # Back to the usual apps in build/.
-env -u FERRY_ID -u FERRY_FORMER_ID -u FERRY_FORMER_HOST_ID -u FERRY_DOWNLOADS -u FERRY_SPARKLE_PUBLIC_KEY -u FERRY_SPARKLE_KEY_FILE -u FERRY_SIGN_IDENTITY \
+env -u FERRY_ID -u FERRY_FORMER_ID -u FERRY_FORMER_HOST_ID -u FERRY_DOWNLOADS -u FERRY_SPARKLE_PUBLIC_KEY -u FERRY_SPARKLE_KEY_FILE -u FERRY_SIGN_IDENTITY -u FERRY_SIGN_TIMESTAMP \
     Scripts/build.sh > "$RUN/build-after.log" 2>&1 || tail -5 "$RUN/build-after.log"
 [ "$RESULT" = passed ]

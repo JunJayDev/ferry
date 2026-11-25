@@ -125,6 +125,10 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
     private var hostMicrophone: MicrophoneState?
     private let microphoneItem = NSMenuItem(title: L("把这台 Mac 的麦克风给对方的 App 用", "Share This Mac's Microphone with the Other Mac"), action: nil, keyEquivalent: "")
     private let microphoneHelpItem = NSMenuItem(title: L("对方 Mac 没有虚拟麦克风…", "No Virtual Microphone on the Other Mac…"), action: nil, keyEquivalent: "")
+    /// Sharing this Mac's windows: Ferry Host inside Ferry, as its login item.
+    private let sharingItem = NSMenuItem(title: L("共享这台 Mac 的窗口", "Share This Mac's Windows"), action: nil, keyEquivalent: "")
+    /// What went wrong the last time sharing was switched.
+    private var sharingFailure: String?
     /// Automatic updates; only release builds have a feed.
     private let updates = Updates()
     private lazy var updateItem = updates.menuItem()
@@ -167,6 +171,8 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
                                           directory: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
             return
         }
+        // After an update, the Ferry Host that runs is still the one from before.
+        Sharing.restartIfOutdated()
         picker.address = address
         picker.onPull = { [weak self] window in self?.pull(window) }
         picker.onRelease = { [weak self] window in self?.release(windowID: window.id) }
@@ -206,6 +212,7 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             self?.directory.startBrowsing()
         }
         picker.onOpenWebsite = { NSWorkspace.shared.open($0) }
+        picker.onShare = { [weak self] on in self?.setSharing(on) }
         if let file = options.pickerScript {
             // Before anything can reach the network.
             pickerTest = PickerTest(file: file, model: picker, app: self)
@@ -738,6 +745,37 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         session?.send(.listWindows)
     }
 
+    @objc private func toggleSharing() {
+        setSharing(!Sharing.isOn)
+    }
+
+    private func setSharing(_ on: Bool) {
+        sharingFailure = nil
+        Sharing.set(on) { [weak self] failure in
+            self?.sharingFailure = failure
+            self?.refreshSharing()
+        }
+        refreshSharing()
+    }
+
+    /// The menu item, the gear and the row in the list of Macs, as macOS
+    /// says now. Also when Ferry comes to the front: Ferry Host's own switch
+    /// or System Settings may have changed it.
+    private func refreshSharing() {
+        let on = Sharing.isOn
+        sharingItem.isHidden = !Sharing.isAvailable
+        sharingItem.state = on ? .on : .off
+        sharingItem.subtitle = sharingFailure
+            ?? (Sharing.needsApproval ? L("需要在“系统设置”的“登录项”中允许", "Needs approval in System Settings → Login Items") : nil)
+        picker.canShare = Sharing.isAvailable
+        picker.sharing = on
+        refreshSettings()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        refreshSharing()
+    }
+
     @objc private func toggleCloseSendsBack() {
         MirrorManager.closeSendsBack.toggle()
     }
@@ -805,9 +843,14 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         microphoneHelpItem.target = self
         microphoneHelpItem.action = #selector(showMicrophoneHelp)
         appMenu.addItem(microphoneHelpItem)
-        settingItems = [[red, tiles], [sound, microphoneItem, microphoneHelpItem], [updateItem]]
-        settingToggles = Set([red, tiles, sound, microphoneItem].map(ObjectIdentifier.init))
+        appMenu.addItem(.separator())
+        sharingItem.target = self
+        sharingItem.action = #selector(toggleSharing)
+        appMenu.addItem(sharingItem)
+        settingItems = [[red, tiles], [sound, microphoneItem, microphoneHelpItem], [sharingItem], [updateItem]]
+        settingToggles = Set([red, tiles, sound, microphoneItem, sharingItem].map(ObjectIdentifier.init))
         picker.onSetting = { [weak self] id in self?.performSetting(id) }
+        refreshSharing()
         refreshMicrophoneMenu()
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: L("隐藏 Ferry", "Hide Ferry"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")

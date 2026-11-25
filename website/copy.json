@@ -76,8 +76,8 @@
   },
   "scene.farNote": {
     "where": "Demo: after the label of the other Mac, which app runs there.",
-    "en": "runs Ferry Host",
-    "zh": "运行 Ferry Host"
+    "en": "sharing its windows",
+    "zh": "正在共享窗口"
   },
   "scene.near": {
     "where": "Demo: label of the large screen on the right, the Mac the visitor sits at. Also used as a direction label in “How it works”.",
@@ -551,13 +551,13 @@
   },
   "get.s1.h": {
     "where": "Setup step 1, heading.",
-    "en": "Install Ferry Host on the Mac with the windows",
-    "zh": "在有窗口的另一台 Mac 上安装 Ferry Host"
+    "en": "Install Ferry on the Mac with the windows",
+    "zh": "在有窗口的另一台 Mac 上安装 Ferry"
   },
   "get.s1.p": {
     "where": "Setup step 1, text. The two names are panes of System Settings; use the names macOS shows.",
-    "en": "It runs in the menu bar. In System Settings › Privacy & Security, grant access under Screen & System Audio Recording and under Accessibility.",
-    "zh": "它常驻菜单栏。前往“系统设置 › 隐私与安全”，在“录屏与系统录音”和“辅助功能”中为其开启权限。"
+    "en": "Turn on “Share This Mac’s Windows” in Ferry. Ferry Host runs in the menu bar. In System Settings › Privacy & Security, grant Ferry Host access under Screen & System Audio Recording and under Accessibility.",
+    "zh": "在 Ferry 中打开“共享这台 Mac 的窗口”，Ferry Host 便会常驻菜单栏。前往“系统设置 › 隐私与安全性”，在“录屏与系统录音”和“辅助功能”中为 Ferry Host 开启权限。"
   },
   "get.s2.h": {
     "where": "Setup step 2, heading.",
@@ -566,8 +566,8 @@
   },
   "get.s2.p": {
     "where": "Setup step 2, text.",
-    "en": "It lists the Macs on your network running Ferry Host.",
-    "zh": "打开后，它会列出同一网络中正在运行 Ferry Host 的 Mac。"
+    "en": "It lists the Macs on your network that are sharing their windows. Neither of those permissions is needed on this Mac.",
+    "zh": "打开后，它会列出同一网络中正在共享窗口的 Mac。这台 Mac 不需要这两项权限。"
   },
   "get.s3.h": {
     "where": "Setup step 3, heading.",
@@ -579,15 +579,10 @@
     "en": "When both Macs display the same six-digit code, click Allow on the other Mac. After that, click any window in the list to bring it over.",
     "zh": "当两台 Mac 显示同一个六位数字时，在另一台 Mac 上点击“允许”。此后，点击列表中的任意窗口即可将它拿过来。"
   },
-  "get.host.p": {
-    "where": "Download card for Ferry Host: where it goes.",
-    "en": "For the Mac with the windows",
-    "zh": "安装在有窗口的另一台 Mac 上"
-  },
   "get.ferry.p": {
     "where": "Download card for Ferry: where it goes.",
-    "en": "For the Mac you sit at",
-    "zh": "安装在面前的这台 Mac 上"
+    "en": "Install on both Macs",
+    "zh": "安装在两台 Mac 上"
   },
   "get.download": {
     "where": "Download button on each card. {version} is filled in.",
@@ -601,13 +596,13 @@
   },
   "get.req": {
     "where": "Small print under the downloads: requirements.",
-    "en": "Both Macs require macOS 15 or later and Apple silicon, and must be on the same network or connected via Tailscale. The app interface is currently in Chinese.",
-    "zh": "两台 Mac 均需配备 Apple 芯片并运行 macOS 15 或更高版本，且处于同一网络或均已连接 Tailscale。App 界面目前仅提供中文。"
+    "en": "Both Macs require macOS 15 or later and Apple silicon, and must be on the same network or connected via Tailscale. The app interface is available in English and Chinese.",
+    "zh": "两台 Mac 均需配备 Apple 芯片并运行 macOS 15 或更高版本，且处于同一网络或均已连接 Tailscale。App 界面提供英文和中文。"
   },
   "get.open": {
     "where": "Small print under the downloads: the license of the two Mac apps. GPL-3.0 is the license's name.",
-    "en": "Ferry and Ferry Host are free and open source, under the GPL-3.0 license.",
-    "zh": "Ferry 和 Ferry Host 免费开源，采用 GPL-3.0 许可证。"
+    "en": "Ferry for Mac is free and open source under the GPL-3.0 license.",
+    "zh": "Mac 版 Ferry 免费开源，采用 GPL-3.0 许可证。"
   },
   "get.source": {
     "where": "Link after the license line, to the source code on GitHub.",
@@ -676,8 +671,8 @@
   },
   "privacy.who.p": {
     "where": "Privacy page: who makes the apps.",
-    "en": "Ferry and Ferry Host for Mac, and Ferry for iPhone and iPad, are made by JunJayDev.",
-    "zh": "Mac 版 Ferry 和 Ferry Host，以及 iPhone 和 iPad 版 Ferry，均由 JunJayDev 开发。"
+    "en": "Ferry for Mac and Ferry for iPhone and iPad are made by JunJayDev.",
+    "zh": "Mac 版 Ferry 以及 iPhone 和 iPad 版 Ferry 均由 JunJayDev 开发。"
   },
   "privacy.link.h": {
     "where": "Privacy page: section heading, on how the devices connect.",
@@ -826,8 +821,8 @@
   },
   "support.lead": {
     "where": "Support page: paragraph under the headline.",
-    "en": "Help with Ferry and Ferry Host on the Mac, and with Ferry for iPhone and iPad.",
-    "zh": "关于 Mac 版 Ferry 和 Ferry Host，以及 iPhone 和 iPad 版 Ferry 的使用帮助。"
+    "en": "Help with Ferry for Mac and Ferry for iPhone and iPad.",
+    "zh": "关于 Mac 版 Ferry 以及 iPhone 和 iPad 版 Ferry 的使用帮助。"
   },
   "support.ask.h": {
     "where": "Support page: section heading, on where to ask for help.",
@@ -856,13 +851,13 @@
   },
   "support.req.mac": {
     "where": "Support page, requirements: the Mac apps.",
-    "en": "Ferry and Ferry Host: two Macs with Apple silicon and macOS 15 or later, on the same network or both connected to Tailscale.",
-    "zh": "Ferry 和 Ferry Host：两台配备 Apple 芯片、运行 macOS 15 或更新版本的 Mac，处于同一网络，或均已连接到 Tailscale。"
+    "en": "Ferry for Mac: two Macs with Apple silicon and macOS 15 or later, on the same network or both connected to Tailscale.",
+    "zh": "Mac 版 Ferry：两台配备 Apple 芯片、运行 macOS 15 或更高版本的 Mac，处于同一网络，或均已连接到 Tailscale。"
   },
   "support.req.ios": {
     "where": "Support page, requirements: the iPhone and iPad app.",
-    "en": "Ferry for iPhone and iPad: iOS 18 or iPadOS 18 or later, and a Mac running Ferry Host.",
-    "zh": "iPhone 和 iPad 版 Ferry：iOS 18 或 iPadOS 18 及更新版本，以及一台运行 Ferry Host 的 Mac。"
+    "en": "Ferry for iPhone and iPad: iOS 18 or iPadOS 18 or later, and a Mac with window sharing turned on in Ferry.",
+    "zh": "iPhone 和 iPad 版 Ferry：iOS 18 或 iPadOS 18 及更高版本，以及一台已在 Ferry 中打开窗口共享的 Mac。"
   },
   "support.req.lang": {
     "where": "Support page, requirements: the language of the apps.",
@@ -891,8 +886,8 @@
   },
   "support.fix.list.p": {
     "where": "Support page, common problems: what to do.",
-    "en": "Check that Ferry Host is running on it and that both devices are on the same network. The first time it runs, Ferry Host asks whether it may find devices on your local network; allow it.",
-    "zh": "请确认另一台 Mac 上正在运行 Ferry Host，且两台设备处于同一网络。Ferry Host 首次运行时会询问是否允许查找本地网络上的设备，请选择“允许”。"
+    "en": "Check that “Share This Mac’s Windows” is turned on in Ferry on that Mac and that both devices are on the same network. The first time sharing is enabled, macOS asks whether Ferry Host may find devices on your local network; allow it.",
+    "zh": "请确认另一台 Mac 已在 Ferry 中打开“共享这台 Mac 的窗口”，且两台设备处于同一网络。首次开启共享时，系统会询问是否允许 Ferry Host 查找本地网络上的设备，请选择“允许”。"
   },
   "support.fix.black.h": {
     "where": "Support page, common problems: the problem.",

@@ -14,10 +14,12 @@ import FerryKit
 ///                "host": "Mac mini", "address": "mac-mini.local"}}
 ///     {"press": "connect" | "pair" | "cancel" | "takeBack" | "searchAgain"
 ///               | "openLocalNetwork" | "openTailscale" | "checkTailscale"
-///               | "website" | "address" | "tailscale" | "help"}
-///                                   what that button does; the last three open
+///               | "website" | "shareOn" | "shareOff" | "address" | "tailscale"
+///               | "share" | "help"}
+///                                   what that button does; the last four open
 ///                                   or close the address row, the Tailscale
-///                                   row and the "?" popover
+///                                   row, the row for sharing this Mac and the
+///                                   "?" popover
 ///     {"press": "choose", "host": "Mac mini"}   a click on that Mac's card
 ///     {"type": "mac-mini.local"}    the address field's text
 ///     {"shot": "name"}              the window (and a popover open on it) as
@@ -48,6 +50,7 @@ final class PickerTest {
         model.onCheckTailscale = { Log.info("picker-test: would check Tailscale again") }
         model.onOpenMicrophoneSettings = { Log.info("picker-test: would open microphone settings") }
         model.onOpenWebsite = { Log.info("picker-test: would open \($0.absoluteString)") }
+        model.onShare = { Log.info("picker-test: would turn sharing \($0 ? "on" : "off")") }
         model.onPull = { Log.info("picker-test: would bring over \($0.id)") }
         model.onRelease = { Log.info("picker-test: would send back \($0.id)") }
     }
@@ -111,6 +114,9 @@ final class PickerTest {
         case "website": model.onOpenWebsite?(Website.support)
         case "address": model.showingAddress.toggle()
         case "tailscale": model.showingTailscale.toggle()
+        case "share": model.showingShare.toggle()
+        case "shareOn": model.onShare?(true)
+        case "shareOff": model.onShare?(false)
         case "help": model.showingHelp.toggle()
         case "choose":
             guard let card = model.hostCards.first(where: { $0.host.name == host }) else {

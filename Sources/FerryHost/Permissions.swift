@@ -74,10 +74,110 @@ enum Permissions {
 }
 
 /// Whether macOS starts Ferry Host when the user logs in.
+///
+/// Ferry Host lives inside Ferry (Contents/Library/LoginItems) and is
+/// Ferry's login item, which only Ferry can register or unregister: this
+/// asks Ferry, with `Ferry --sharing status|on|off` (Sharing in Ferry).
+/// Starting at login and sharing this Mac's windows are one switch: off
+/// stops Ferry Host too. The answer is kept and asked again in the
+/// background, at most every few seconds, since the setup window looks every
+/// second. A Ferry Host outside Ferry's bundle (`swift run`, an old
+/// stand-alone copy) registers itself, as stand-alone ones always did.
 enum LoginItem {
-    static var isOn: Bool { SMAppService.mainApp.status == .enabled }
+    /// Ferry.app, when Ferry Host is inside it.
+    static var parent: URL? {
+        let loginItems = Bundle.main.bundleURL.deletingLastPathComponent()
+        let library = loginItems.deletingLastPathComponent()
+        let contents = library.deletingLastPathComponent()
+        guard Bundle.main.bundleURL.pathExtension == "app", loginItems.lastPathComponent == "LoginItems",
+              library.lastPathComponent == "Library", contents.lastPathComponent == "Contents" else { return nil }
+        return contents.deletingLastPathComponent()
+    }
+
+    private static var parentExecutable: URL? {
+        guard let parent, let info = NSDictionary(contentsOf: parent.appendingPathComponent("Contents/Info.plist")),
+              let name = info["CFBundleExecutable"] as? String else { return nil }
+        return parent.appendingPathComponent("Contents/MacOS/\(name)")
+    }
+
+    private static var known: Bool?
+    private static var asked = Date.distantPast
+    private static let queue = DispatchQueue(label: "ferry.loginitem")
+
+    /// As last asked, and asked again in the background when that was more
+    /// than a few seconds ago. For the setup window and the menu, while
+    /// they are open.
+    static var isOn: Bool {
+        guard let ferry = parentExecutable else { return SMAppService.mainApp.status == .enabled }
+        if known == nil {
+            known = ask(ferry, "status")
+            asked = Date()
+        } else if Date().timeIntervalSince(asked) > 4 {
+            refresh(nil)
+        }
+        return known ?? false
+    }
+
+    /// As last asked, without asking: for the status read every two seconds.
+    static var lastKnown: Bool {
+        guard parentExecutable != nil else { return SMAppService.mainApp.status == .enabled }
+        return known ?? isOn
+    }
+
+    /// Asks Ferry again; `then` runs on the main queue with the answer.
+    static func refresh(_ then: ((Bool) -> Void)?) {
+        guard let ferry = parentExecutable else {
+            then?(isOn)
+            return
+        }
+        asked = Date()
+        queue.async {
+            let on = ask(ferry, "status")
+            DispatchQueue.main.async {
+                known = on
+                then?(on)
+            }
+        }
+    }
 
     static func set(_ on: Bool) {
+        guard let ferry = parentExecutable else { return setStandAlone(on) }
+        Log.info("login item: asking Ferry to turn sharing \(on ? "on" : "off")\(on ? "" : "; Ferry Host quits")")
+        // Off ends with Ferry quitting this process; it must not wait here.
+        queue.async {
+            let result = ask(ferry, on ? "on" : "off")
+            DispatchQueue.main.async {
+                known = result
+                asked = Date()
+                Log.info("login item: \(result ? "on" : "off")")
+            }
+        }
+    }
+
+    /// Runs Ferry with `--sharing <argument>`; whether the login item is on
+    /// afterwards. On is also "requires approval": still turned on in Ferry,
+    /// while the user has switched it off under Login Items, which Ferry
+    /// then opens.
+    private static func ask(_ ferry: URL, _ argument: String) -> Bool {
+        let task = Process()
+        task.executableURL = ferry
+        task.arguments = ["--sharing", argument]
+        let output = Pipe()
+        task.standardOutput = output
+        task.standardError = FileHandle.nullDevice
+        do {
+            try task.run()
+        } catch {
+            Log.error("login item: cannot run \(ferry.path): \(error)")
+            return false
+        }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        let answer = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return answer == "enabled" || answer == "requiresApproval"
+    }
+
+    private static func setStandAlone(_ on: Bool) {
         do {
             if on {
                 try SMAppService.mainApp.register()

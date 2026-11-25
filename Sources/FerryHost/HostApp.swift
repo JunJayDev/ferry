@@ -29,11 +29,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
     /// The first-use checklist: permissions, starting at login, the other Mac.
     private var setup: SetupWindow?
     private var setupCommands: Timer?
-    /// Updates: shown in the menu, installed once no device is connected.
-    private var updater: HostUpdater?
-    private let updateLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let updateNote = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private var updateTest: HostUpdateTest?
+    /// Ferry looks for updates for this Mac too, where nobody may open it.
+    private var backgroundUpdates: BackgroundUpdates?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // `--pairing-prompt-test [picture.png]` shows the pairing question
@@ -65,12 +62,6 @@ final class HostApp: NSObject, NSApplicationDelegate {
             setup.launch()
             return
         }
-        // `--update-test <dir>` runs the updater and nothing else; see
-        // `HostUpdateTest`.
-        if let i = CommandLine.arguments.firstIndex(of: "--update-test"), CommandLine.arguments.count > i + 1 {
-            updateTest = HostUpdateTest(directory: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
-            return
-        }
         // `--tailscale-test` prints what the menu would say about reaching
         // this Mac from another network, and does nothing else.
         if CommandLine.arguments.contains("--tailscale-test") {
@@ -79,6 +70,18 @@ final class HostApp: NSObject, NSApplicationDelegate {
             print("state: \(status.state.rawValue)")
             print("menu: \(access.title)")
             print("button: \(access.action?.title ?? "none")")
+            exit(0)
+        }
+        // One Ferry Host from one place: macOS starts the login item when
+        // Ferry registers it, also while one opened otherwise runs already.
+        let me = ProcessInfo.processInfo.processIdentifier
+        let here = Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL
+        if let id = Bundle.main.bundleIdentifier,
+           let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: {
+               $0.processIdentifier != me && $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL == here
+           }) {
+            Log.info("another Ferry Host from here runs already (pid \(other.processIdentifier)); quitting")
+            Log.flush()
             exit(0)
         }
         Log.info("displays: \(Stage.describeDisplays())")
@@ -116,11 +119,11 @@ final class HostApp: NSObject, NSApplicationDelegate {
             Log.error("server: could not start: \(error)")
         }
 
-        let updater = HostUpdater()
-        updater.isBusy = { [weak self] in self?.server?.hasSession ?? false }
-        updater.onChange = { [weak self] in self?.showUpdate() }
-        self.updater = updater
-        showUpdate()
+        if let updates = BackgroundUpdates() {
+            updates.isBusy = { [weak self] in self?.server?.hasSession ?? false }
+            updates.start()
+            backgroundUpdates = updates
+        }
 
         refreshStatus()
         statusTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
@@ -230,9 +233,6 @@ final class HostApp: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         // Opening the menu asks Tailscale again.
         menu.delegate = self
-        updateLine.target = self
-        menu.addItem(updateLine)
-        menu.addItem(updateNote)
         let settings = NSMenuItem(title: L("设置 Ferry Host…", "Set Up Ferry Host…"), action: #selector(showSetup), keyEquivalent: "")
         settings.target = self
         menu.addItem(settings)
@@ -253,25 +253,6 @@ final class HostApp: NSObject, NSApplicationDelegate {
         microphoneLine.toolTip = menu.help
         microphoneButton.title = menu.button ?? ""
         microphoneButton.isHidden = menu.button == nil
-    }
-
-    /// The update item: checks, or installs what was downloaded. An update
-    /// also goes in by itself once no device is connected.
-    private func showUpdate() {
-        guard let updater else {
-            updateLine.isHidden = true
-            updateNote.isHidden = true
-            return
-        }
-        updateLine.isHidden = false
-        updateLine.title = updater.menuTitle
-        updateLine.action = updater.menuEnabled ? #selector(updateAction) : nil
-        updateNote.title = updater.menuNote ?? ""
-        updateNote.isHidden = updater.menuNote == nil
-    }
-
-    @objc private func updateAction() {
-        updater?.menuAction()
     }
 
     @objc private func makeMicrophoneDefault() {
@@ -337,8 +318,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
             // What is missing is dealt with in the setup window.
             self.permissionLine.action = missing.isEmpty ? nil : #selector(self.showSetup)
             self.sessionLine.title = self.server?.statusText ?? L("没有在监听", "Not listening")
-            self.loginLine.state = LoginItem.isOn ? .on : .off
-            self.updater?.installIfIdle()
+            self.loginLine.state = LoginItem.lastKnown ? .on : .off
             self.writeStatus(screen: screen, accessibility: accessibility)
         }
     }
@@ -350,6 +330,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
     private func writeStatus(screen: Bool, accessibility: Bool) {
         let status: [String: Any] = [
             "pid": ProcessInfo.processInfo.processIdentifier,
+            // Ferry starts an older one again after an update (Sharing in Ferry).
+            "version": AppBundle.version,
             "screenRecording": screen,
             "accessibility": accessibility,
             "port": server?.port ?? 0,
@@ -394,7 +376,10 @@ extension HostApp {
 
 extension HostApp: NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
-        if menu === statusItem?.menu { refreshTailscale() }
+        guard menu === statusItem?.menu else { return }
+        refreshTailscale()
+        // Ferry or System Settings may have switched it.
+        LoginItem.refresh { [weak self] on in self?.loginLine.state = on ? .on : .off }
     }
 
     /// The paired Macs, read afresh each time the submenu opens.

@@ -113,7 +113,6 @@ def render(template, page, language, copy, site):
         "other_name": other["name"],
         "version": site["version"],
         "ferry_download": site["ferry_download"].replace("{version}", site["version"]),
-        "host_download": site["host_download"].replace("{version}", site["version"]),
         "app_store": site["app_store"],
         "github": github,
         "issues": github and github + "/issues",

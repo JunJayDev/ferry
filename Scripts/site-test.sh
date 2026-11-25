@@ -25,7 +25,6 @@ python3 - "$FILLED.json" <<'EOF'
 import json, sys
 site = json.load(open("website/site.json"))
 site.update(version="1.0", ferry_download="https://github.com/example/ferry/releases/download/v{version}/Ferry.zip",
-            host_download="https://github.com/example/ferry/releases/download/v{version}/FerryHost.zip",
             app_store="https://apps.apple.com/app/id0000000000", github="https://github.com/example/ferry",
             contact="support@example.com")
 json.dump(site, open(sys.argv[1], "w"))

@@ -1,13 +1,17 @@
 #!/bin/bash
-# Builds the three apps into build/ and signs them.
+# Builds the apps into build/ and signs them: build/Ferry.app, with Ferry Host
+# inside it (Contents/Library/LoginItems/Ferry Host.app, the helper that runs
+# once the user turns on sharing this Mac's windows), and build/Ferry Probe.app,
+# a test app.
 #
 #   Scripts/build.sh            release build
 #   CONFIG=debug Scripts/build.sh
 #
 # Version, build number and bundle identifiers come from Support/Release.conf
 # and are written into each app's Info.plist. Only with FERRY_UPDATES=1
-# (Scripts/package.sh sets it) do Ferry and Ferry Host also get the update
-# feed and Sparkle's public key; any other build never looks for updates.
+# (Scripts/package.sh sets it) does Ferry also get the update feed and
+# Sparkle's public key; any other build never looks for updates. Ferry Host
+# never has a feed: it is updated with the Ferry it lives in.
 #
 # Signing uses a real identity when there is one: macOS ties the Screen
 # Recording and Accessibility grants to the signature, and an ad-hoc signature
@@ -68,9 +72,14 @@ stamp() {
     return 0
 }
 
-# <app name> <executable> <Info.plist> <bundle identifier> <former identifier or -> <appcast name or -> [helper executable]
+sign() { # <path>
+    codesign --force --sign "$IDENTITY" "$1" 2>&1 | grep -v 'replacing existing signature' || true
+}
+
+# Makes an app bundle at <path>, not yet signed.
+# <path> <executable> <Info.plist> <bundle identifier> <former identifier or -> <appcast name or ->
 bundle() {
-    local app="build/$1.app"
+    local app=$1
     mkdir -p "$app/Contents/MacOS"
     cp "$BIN/$2" "$app/Contents/MacOS/$2"
     cp "$3" "$app/Contents/Info.plist"
@@ -92,31 +101,40 @@ bundle() {
         rsync -a "$texts/" "$app/Contents/Resources/"
         rsync -a "$texts/zh-Hans.lproj/" "$app/Contents/Resources/zh-Hant.lproj/"
     fi
-    # A program the app starts itself (Ferry's Dock tiles) is signed first:
-    # the app's signature covers it.
-    if [ -n "${7:-}" ]; then
-        mkdir -p "$app/Contents/Helpers"
-        cp "$BIN/$7" "$app/Contents/Helpers/$7"
-        codesign --force --sign "$IDENTITY" "$app/Contents/Helpers/$7" 2>&1 | grep -v 'replacing existing signature' || true
-    fi
-    # The two apps link Sparkle (updates): embedded without the XPC services
-    # only sandboxed apps need, and signed from the inside out.
-    if otool -L "$app/Contents/MacOS/$2" | grep -q Sparkle.framework; then
-        install_name_tool -add_rpath @executable_path/../Frameworks "$app/Contents/MacOS/$2" 2>/dev/null || true
-        mkdir -p "$app/Contents/Frameworks"
-        rsync -a --delete --exclude XPCServices "$SPARKLE" "$app/Contents/Frameworks/"
-        local fw="$app/Contents/Frameworks/Sparkle.framework/Versions/B"
-        for part in "$fw/Autoupdate" "$fw/Updater.app" "$app/Contents/Frameworks/Sparkle.framework"; do
-            codesign --force --sign "$IDENTITY" "$part" 2>&1 | grep -v 'replacing existing signature' || true
-        done
-    fi
-    codesign --force --sign "$IDENTITY" "$app" 2>&1 | grep -v 'replacing existing signature' || true
 }
 
 for exe in FerryHost Ferry FerryProbe FerryDockTile; do
     [ -x "$BIN/$exe" ] || { echo "build failed: $exe missing" >&2; exit 1; }
 done
-bundle "Ferry Host" FerryHost Support/Host-Info.plist "$FERRY_HOST_ID" "$FERRY_FORMER_HOST_ID" ferry-host-appcast.xml
-bundle "Ferry" Ferry Support/Client-Info.plist "$FERRY_ID" "$FERRY_FORMER_ID" ferry-appcast.xml FerryDockTile
-bundle "Ferry Probe" FerryProbe Support/Probe-Info.plist "$FERRY_PROBE_ID" - -
-echo "built $FERRY_VERSION ($FERRY_BUILD): build/Ferry Host.app, build/Ferry.app, build/Ferry Probe.app"
+if otool -L "$BIN/FerryHost" | grep -q Sparkle.framework; then
+    echo "build failed: FerryHost links Sparkle; it is updated with Ferry, never by itself" >&2
+    exit 1
+fi
+
+# Ferry, signed from the inside out: Ferry Host, the Dock tiles' program,
+# Sparkle's parts, then Ferry itself, whose signature covers them all.
+APP=build/Ferry.app
+HELPER="$APP/Contents/Library/LoginItems/Ferry Host.app"
+bundle "$APP" Ferry Support/Client-Info.plist "$FERRY_ID" "$FERRY_FORMER_ID" ferry-appcast.xml
+# Ferry Host keeps its own identifier, so that the Screen Recording and
+# Accessibility permissions a Mac gave it stay; macOS starts it as Ferry's
+# login item (SMAppService.loginItem) once sharing is on.
+bundle "$HELPER" FerryHost Support/Host-Info.plist "$FERRY_HOST_ID" "$FERRY_FORMER_HOST_ID" -
+sign "$HELPER"
+mkdir -p "$APP/Contents/Helpers"
+cp "$BIN/FerryDockTile" "$APP/Contents/Helpers/FerryDockTile"
+sign "$APP/Contents/Helpers/FerryDockTile"
+# Sparkle (updates): embedded without the XPC services only sandboxed apps
+# need, and signed from the inside out.
+install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Ferry" 2>/dev/null || true
+mkdir -p "$APP/Contents/Frameworks"
+rsync -a --delete --exclude XPCServices "$SPARKLE" "$APP/Contents/Frameworks/"
+FW="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+for part in "$FW/Autoupdate" "$FW/Updater.app" "$APP/Contents/Frameworks/Sparkle.framework"; do
+    sign "$part"
+done
+sign "$APP"
+
+bundle "build/Ferry Probe.app" FerryProbe Support/Probe-Info.plist "$FERRY_PROBE_ID" - -
+sign "build/Ferry Probe.app"
+echo "built $FERRY_VERSION ($FERRY_BUILD): build/Ferry.app (with Ferry Host inside), build/Ferry Probe.app"

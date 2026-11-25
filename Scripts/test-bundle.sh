@@ -6,7 +6,10 @@
 #   Scripts/test-bundle.sh <app> <into-dir> <identifier>
 #
 # For example Scripts/test-bundle.sh build/Ferry.app build/mock com.whyeung.ferry.test.
-# The copy has no update feed and is signed ad-hoc.
+# The copy has no update feed and is signed ad-hoc. Ferry Host inside a copy
+# of Ferry gets <identifier>.host, so that turning sharing on in a test copy
+# registers a login item of its own, never the real one; Ferry Host alone
+# (its path inside build/Ferry.app) can be copied as well.
 set -euo pipefail
 APP=$1
 DIR=$2
@@ -14,10 +17,16 @@ ID=$3
 mkdir -p "$DIR"
 COPY="$DIR/$(basename "$APP")"
 rsync -a --delete "$APP/" "$COPY/"
-PLIST="$COPY/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $ID" "$PLIST"
-for key in FerryFormerBundleIdentifier SUFeedURL SUPublicEDKey SUEnableAutomaticChecks; do
-    /usr/libexec/PlistBuddy -c "Delete :$key" "$PLIST" 2>/dev/null || true
-done
+# <bundle> <identifier>
+own() {
+    local plist="$1/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $2" "$plist"
+    for key in FerryFormerBundleIdentifier SUFeedURL SUPublicEDKey SUEnableAutomaticChecks; do
+        /usr/libexec/PlistBuddy -c "Delete :$key" "$plist" 2>/dev/null || true
+    done
+}
+own "$COPY" "$ID"
+HELPER="$COPY/Contents/Library/LoginItems/Ferry Host.app"
+[ -d "$HELPER" ] && own "$HELPER" "$ID.host"
 codesign --force --deep --sign - "$COPY" 2>/dev/null
 echo "$COPY"
