@@ -95,6 +95,43 @@ final class DemoWindows {
         return image
     }
 
+    /// Writes every window's pictures, front and behind (`<id>-active.png`,
+    /// `<id>-inactive.png`), its app's icon (`<pid>-icon.png`, 256 pixels)
+    /// and `windows.json` (id, pid, app, title, size in points, the menu
+    /// bar's titles), for drawing the host's own screen without the mock
+    /// (Scripts/readme-demo.swift).
+    func export(to directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        func write(_ image: CGImage, _ name: String) throws {
+            let url = directory.appendingPathComponent(name)
+            guard let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else {
+                throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
+            }
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path]) }
+        }
+        var entries: [[String: Any]] = []
+        for app in apps {
+            guard let active = picture(app.id, active: true), let inactive = picture(app.id, active: false) else { continue }
+            try write(active, "\(app.id)-active.png")
+            try write(inactive, "\(app.id)-inactive.png")
+            try icon(pid: app.pid, side: 256)?.write(to: directory.appendingPathComponent("\(app.pid)-icon.png"))
+            let size = windowSize(app.id)
+            entries.append(["id": app.id, "pid": app.pid, "app": app.name, "title": app.title,
+                            "width": size.width, "height": size.height,
+                            "menus": app.menus.map(\.title)])
+        }
+        let data = try JSONSerialization.data(withJSONObject: ["windows": entries], options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: directory.appendingPathComponent("windows.json"))
+    }
+
+    /// The whole window's size in points, title bar included, as its
+    /// pictures show it (`DemoApp.size` is its contents').
+    func windowSize(_ id: UInt32) -> CGSize {
+        guard let image = picture(id, active: false) else { return app(id)?.size ?? .zero }
+        return CGSize(width: Double(image.width) / 2, height: Double(image.height) / 2)
+    }
+
     // MARK: Windows
 
     private final class Window: NSWindow {

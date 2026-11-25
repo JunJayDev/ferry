@@ -1,7 +1,9 @@
 #!/bin/bash
-# Makes the README's animation, public/.github/assets/demo-{light,dark}.gif,
-# from pictures of the real client on this Mac: no second Mac, nothing of the
-# screen but Ferry's own windows. Both READMEs use the same English animation.
+# Makes the README's animation, public/.github/assets/demo-{light,dark}.gif:
+# two screens, one behind the other, the Mac mini running Ferry Host behind
+# and this Mac with Ferry in front, from pictures of the real client on this
+# Mac and of the mock host's windows: no second Mac, nothing of the screen but
+# Ferry's own windows. Both READMEs use the same English animation.
 #
 #   Scripts/readme-demo.sh [work-dir]          default build/readme-demo
 #
@@ -9,9 +11,12 @@
 # against the mock host's demo windows (FerryMock --demo) through
 # Scripts/readme-demo.json, which takes pictures of the window list, the
 # fetched windows and the bar (the "shots" step) and notes the menus. The
-# client's windows show on this Mac's screen meanwhile. Scripts/readme-demo.swift
-# then draws the frames around those pictures (wallpaper, menu bar, Dock,
-# pointer) and ffmpeg makes them a GIF. The pictures and frames stay in
+# client's windows show on this Mac's screen meanwhile. FerryMock
+# --demo-pictures writes the same demo windows' pictures and menus into
+# <work-dir>/<appearance>/mini/ for the Mac mini's own screen.
+# Scripts/readme-demo.swift then draws both desktops around those pictures
+# (wallpaper, menu bar, Dock, this Mac's pointer), each in a display, and
+# ffmpeg makes them a GIF. The pictures and frames stay in
 # <work-dir>/<light|dark>/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -20,12 +25,14 @@ mkdir -p "$WORK"
 WORK=$(cd "$WORK" && pwd)
 command -v ffmpeg > /dev/null || { echo "readme-demo: ffmpeg is needed (brew install ffmpeg)" >&2; exit 1; }
 Scripts/build.sh
+BIN=$(swift build -c release --show-bin-path)
 swiftc -O -o "$WORK/readme-demo" Scripts/readme-demo.swift
 for appearance in light dark; do
     dir="$WORK/$appearance"
     mkdir -p "$dir"
     FERRY_CLIENT_ARGS="--appearance $appearance -AppleLanguages (en)" \
         Scripts/mock-test.sh Scripts/readme-demo.json "$dir" --demo --appearance "$appearance" > /dev/null
+    "$BIN/FerryMock" --demo-pictures "$dir/mini" --appearance "$appearance"
     "$WORK/readme-demo" "$dir" "$dir/frames" "$appearance" build/Ferry.app
     gif="public/.github/assets/demo-$appearance.gif"
     # Ordered dithering keeps what does not move the same from frame to

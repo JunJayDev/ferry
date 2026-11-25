@@ -27,6 +27,9 @@ import Network
 //                             them and their menus (DemoWindows.swift); the
 //                             host is called "Mac mini" unless --name says
 //   --appearance light|dark   how those windows look (light)
+//   --demo-pictures <dir>     writes those windows' pictures, their icons
+//                             and windows.json into <dir> and exits, without
+//                             serving anything (Scripts/readme-demo.sh)
 //
 // As a Mac on macOS 27 does while its display is captured:
 //
@@ -116,10 +119,11 @@ final class MockHost {
         pairing = try PairingServer(identity: identity, store: store, port: port + 1)
         let huge = CGSize(width: 4000, height: 4000)
         if let demo {
-            // Each keeps the size it is drawn at.
+            // Each keeps the size it is drawn at, its title bar included.
             windows = demo.apps.map {
-                MockWindow(id: $0.id, pid: $0.pid, app: $0.name, title: $0.title, minSize: $0.size, maxSize: $0.size,
-                           color: .windowBackgroundColor, bundleID: $0.bundleID, home: CGRect(origin: $0.origin, size: $0.size))
+                let size = demo.windowSize($0.id)
+                return MockWindow(id: $0.id, pid: $0.pid, app: $0.name, title: $0.title, minSize: size, maxSize: size,
+                                  color: .windowBackgroundColor, bundleID: $0.bundleID, home: CGRect(origin: $0.origin, size: size))
             }
             return
         }
@@ -709,6 +713,15 @@ let sound = MockSound(tone: option("--sound").flatMap(Double.init), device: opti
                       schedule: option("--recording").map(MockSound.spans) ?? [],
                       app: option("--recording-app") ?? "语音备忘录",
                       report: option("--mic-report").map { URL(fileURLWithPath: $0) })
+if let directory = option("--demo-pictures") {
+    do {
+        try DemoWindows(dark: option("--appearance") == "dark").export(to: URL(fileURLWithPath: directory))
+        exit(0)
+    } catch {
+        print("mock: could not write the demo pictures: \(error)")
+        exit(1)
+    }
+}
 let demo = arguments.contains("--demo") ? DemoWindows(dark: option("--appearance") == "dark") : nil
 do {
     let host = try MockHost(port: port, name: option("--name") ?? (demo == nil ? "Ferry Mock" : "Mac mini"),

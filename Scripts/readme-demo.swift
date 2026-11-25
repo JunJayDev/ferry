@@ -1,10 +1,14 @@
 import AppKit
 
-// Draws the frames of the README's animation from pictures of the real
-// client (Scripts/readme-demo.sh takes them): Ferry's window list, the
-// windows it fetched and the bar outside one are those pictures, unchanged.
-// Only the desktop around them is drawn here: the wallpaper, the menu bar,
-// the Dock with this Mac's icons and the pointer.
+// Draws the frames of the README's animation: two screens, one behind the
+// other. In front, this Mac with the real client, from pictures of it
+// (Scripts/readme-demo.sh takes them): Ferry's window list, the windows it
+// fetched and the bar outside one are those pictures, unchanged; only the
+// desktop around them is drawn here (wallpaper, menu bar, the Dock with this
+// Mac's icons, the pointer). Behind it, the Mac mini running Ferry Host, with
+// the mock host's demo windows as it renders them (<captures>/mini, from
+// FerryMock --demo-pictures): a window brought over leaves its screen at the
+// moment it arrives in front, and comes back to its place when sent back.
 //
 //   readme-demo <captures> <frames-out> <light|dark> <Ferry.app>
 //
@@ -22,8 +26,13 @@ let ferryApp = arguments[4]
 _ = NSApplication.shared
 NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
 
+/// The frame, in pixels.
+let canvas = CGRect(x: 0, y: 0, width: 1280, height: 800)
+/// Each screen's desktop, in its own points; it is drawn smaller.
 let width = 1280.0, height = 800.0
-let scale = 1.0
+/// Pixels per point of the screen being drawn, for shadows, which are set in
+/// pixels whatever the drawing's scale.
+var scale = 1.0
 let fps = 20.0
 let duration = 12.0
 
@@ -221,24 +230,34 @@ func drawButtons(of shot: Shot, at origin: CGPoint, opacity: Double, zoom: Doubl
 
 // MARK: - The desktop
 
-let wallpaper: CGImage = {
-    let pixels = (Int(width * scale), Int(height * scale))
+/// Calm: a soft diagonal wash of three colours with two broad glows, no
+/// picture. Glows are (centre, radius, colour, alpha), y from the bottom.
+func wallpaper(_ base: [Int], _ glows: [(CGPoint, Double, Int, Double)], size: CGSize = CGSize(width: width, height: height)) -> CGImage {
     let space = CGColorSpace(name: CGColorSpace.sRGB)!
-    let bitmap = CGContext(data: nil, width: pixels.0, height: pixels.1, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+    let bitmap = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: space,
                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    bitmap.scaleBy(x: scale, y: scale)
-    // Calm: a soft diagonal wash with two broad glows, no picture.
-    let base = dark ? [color(0x101B2E), color(0x1C2340), color(0x2A2140)] : [color(0xC9DCF0), color(0xDCE3F2), color(0xF0DCE4)]
-    let gradient = CGGradient(colorsSpace: space, colors: base.map(\.cgColor) as CFArray, locations: [0, 0.55, 1])!
-    bitmap.drawLinearGradient(gradient, start: CGPoint(x: 0, y: height), end: CGPoint(x: width, y: 0), options: [])
-    for (center, radius, hex, alpha) in dark
-        ? [(CGPoint(x: 1050, y: 640), 620.0, 0x3B5C8A, 0.45), (CGPoint(x: 180, y: 120), 520.0, 0x4A3168, 0.35)]
-        : [(CGPoint(x: 1080, y: 650), 640.0, 0xFFFFFF, 0.55), (CGPoint(x: 160, y: 90), 560.0, 0xF6D3C2, 0.45)] {
+    let gradient = CGGradient(colorsSpace: space, colors: base.map { color($0).cgColor } as CFArray,
+                              locations: base.count == 3 ? [0, 0.55, 1] : nil)!
+    bitmap.drawLinearGradient(gradient, start: CGPoint(x: 0, y: size.height), end: CGPoint(x: size.width, y: 0), options: [])
+    for (center, radius, hex, alpha) in glows {
         let glow = CGGradient(colorsSpace: space, colors: [color(hex, alpha).cgColor, color(hex, 0).cgColor] as CFArray, locations: [0, 1])!
         bitmap.drawRadialGradient(glow, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
     }
     return bitmap.makeImage()!
-}()
+}
+
+/// This Mac's: blue to rose.
+let frontWallpaper = dark
+    ? wallpaper([0x101B2E, 0x1C2340, 0x2A2140], [(CGPoint(x: 1050, y: 640), 620, 0x3B5C8A, 0.45), (CGPoint(x: 180, y: 120), 520, 0x4A3168, 0.35)])
+    : wallpaper([0xC9DCF0, 0xDCE3F2, 0xF0DCE4], [(CGPoint(x: 1080, y: 650), 640, 0xFFFFFF, 0.55), (CGPoint(x: 160, y: 90), 560, 0xF6D3C2, 0.45)])
+/// The Mac mini's: sage green, so the two screens tell apart at a glance.
+let miniWallpaper = dark
+    ? wallpaper([0x0E2125, 0x142629, 0x1A2530], [(CGPoint(x: 1000, y: 620), 620, 0x2E6A62, 0.4), (CGPoint(x: 200, y: 140), 520, 0x2F4E66, 0.3)])
+    : wallpaper([0xC8E2DA, 0xDCE8E2, 0xEFE6D2], [(CGPoint(x: 1060, y: 640), 640, 0xFFFFFF, 0.55), (CGPoint(x: 180, y: 100), 560, 0xF2DDB8, 0.4)])
+/// What the two screens stand on: a soft neutral wash.
+let backdrop = dark
+    ? wallpaper([0x1B1C1F, 0x0A0A0B], [(CGPoint(x: 640, y: 520), 700, 0x26282D, 0.5)], size: canvas.size)
+    : wallpaper([0xF4F5F7, 0xDDE0E5], [(CGPoint(x: 640, y: 520), 700, 0xFFFFFF, 0.6)], size: canvas.size)
 
 let ink = dark ? NSColor.white : NSColor(white: 0, alpha: 0.85)
 
@@ -247,7 +266,12 @@ func symbol(_ name: String, size: Double, weight: NSFont.Weight = .regular) -> N
         .withSymbolConfiguration(.init(pointSize: size, weight: weight).applying(.init(paletteColors: [ink])))
 }
 
-func drawMenuBar(_ titles: [String]) {
+/// This Mac's status icons and the Mac mini's (no battery; Ferry Host's own
+/// ferry is its only extra), nearest the clock first.
+let frontStatus = ["switch.2", "magnifyingglass", "wifi", "battery.75percent"]
+let miniStatus = ["switch.2", "magnifyingglass", "wifi", "ferry"]
+
+func drawMenuBar(_ titles: [String], status: [String]) {
     var x = 18.0
     if let apple = symbol("apple.logo", size: 15) {
         draw(apple, in: CGRect(x: x, y: (menuBarHeight - apple.size.height) / 2, width: apple.size.width, height: apple.size.height))
@@ -266,7 +290,7 @@ func drawMenuBar(_ titles: [String]) {
     let clockSize = (clock as NSString).size(withAttributes: attributes)
     var right = width - 16 - clockSize.width
     (clock as NSString).draw(at: CGPoint(x: right, y: (menuBarHeight - clockSize.height) / 2), withAttributes: attributes)
-    for name in ["switch.2", "magnifyingglass", "wifi", "battery.75percent"] {
+    for name in status {
         guard let icon = symbol(name, size: 13) else { continue }
         right -= 18 + icon.size.width
         draw(icon, in: CGRect(x: right, y: (menuBarHeight - icon.size.height) / 2, width: icon.size.width, height: icon.size.height))
@@ -310,7 +334,7 @@ func ferryIconCenter(tiles: Double) -> CGPoint {
 }
 
 /// `tiles`: the remote apps' icons, each with how far it has come in.
-func drawDock(_ tiles: [(CGImage, Double)]) {
+func drawDock(_ pinned: [(NSImage, Bool)], _ tiles: [(CGImage, Double)]) {
     let shown = tiles.map { ($0.0, easeOut($0.1)) }.filter { $0.1 > 0.001 }
     let count = Double(pinned.count) + shown.reduce(0) { $0 + $1.1 } + 1
     let dockWidth = count * slot + 21 + dockPadding * 2
@@ -430,8 +454,9 @@ func pressed(at t: Double) -> Bool {
     return t >= dragStart - 0.06 && t < dragEnd + 0.04
 }
 
-func frame(at t: Double) {
-    draw(wallpaper, in: CGRect(x: 0, y: 0, width: width, height: height))
+/// This Mac's desktop, in its own points.
+func drawFront(at t: Double) {
+    draw(frontWallpaper, in: CGRect(x: 0, y: 0, width: width, height: height))
 
     // Notes: arrives, is dragged, goes behind Terminal, comes forward, goes.
     let notesIn = progress(t, notesArrives, notesArrives + 0.25, easeOut)
@@ -501,21 +526,163 @@ func frame(at t: Double) {
     } else {
         menus = ownMenus
     }
-    drawMenuBar(menus)
+    drawMenuBar(menus, status: frontStatus)
 
     var tiles: [(CGImage, Double)] = []
     tiles.append((notesTile, progress(t, notesArrives, notesArrives + 0.35) * (1 - progress(t, sendNotes + 0.1, sendNotes + 0.45))))
     tiles.append((terminalTile, progress(t, terminalArrives, terminalArrives + 0.35)
                     * (1 - progress(t, sendTerminal + 0.1, sendTerminal + 0.45))))
-    drawDock(tiles)
+    drawDock(pinned, tiles)
 
     drawPointer(at: pointer(at: t), pressed: pressed(at: t))
+}
+
+// MARK: - The Mac mini
+
+/// One of the Mac mini's windows: where it is on its screen, its pictures
+/// as its front window and as one behind, its app's menus.
+struct MiniWindow {
+    var id: Int
+    var origin: CGPoint
+    var size: CGSize
+    var active: CGImage
+    var inactive: CGImage
+    var menus: [String]
+}
+
+/// Where each window is on the Mac mini, back to front: every one shows at
+/// least its title bar where this Mac's screen does not cover it.
+let miniPlaces: [Int: CGPoint] = [203: CGPoint(x: 968, y: 66), 204: CGPoint(x: 52, y: 74),
+                                  202: CGPoint(x: 112, y: 334), 201: CGPoint(x: 468, y: 104)]
+let miniWindows: [MiniWindow] = {
+    let list = json("mini/windows.json")["windows"] as? [[String: Any]] ?? []
+    let byID = Dictionary(uniqueKeysWithValues: list.compactMap { entry in (entry["id"] as? Int).map { ($0, entry) } })
+    return [203, 204, 202, 201].map { id in
+        guard let entry = byID[id], let w = entry["width"] as? Double, let h = entry["height"] as? Double else {
+            fail("window \(id) is missing from mini/windows.json")
+        }
+        return MiniWindow(id: id, origin: miniPlaces[id]!, size: CGSize(width: w, height: h),
+                          active: image("mini/\(id)-active.png"), inactive: image("mini/\(id)-inactive.png"),
+                          menus: entry["menus"] as? [String] ?? [])
+    }
+}()
+
+func miniIcon(_ pid: Int) -> NSImage {
+    NSImage(contentsOf: captures.appendingPathComponent("mini/\(pid)-icon.png")) ?? NSImage()
+}
+let miniPinned: [(NSImage, Bool)] = [
+    (appIcon("/System/Library/CoreServices/Finder.app"), true),
+    (appIcon("/Applications/Safari.app"), false),
+    (miniIcon(21), true),
+    (miniIcon(22), true),
+    (miniIcon(23), true),
+    (miniIcon(24), true),
+    (appIcon("/System/Applications/System Settings.app"), false),
+]
+
+/// How much of a window is on the Mac mini's screen: it leaves as it
+/// arrives on this Mac and comes back as it is sent back.
+func miniPresence(_ id: Int, at t: Double) -> Double {
+    switch "\(id)" {
+    case notesID: return 1 - progress(t, notesArrives, notesArrives + 0.25) + progress(t, sendNotes + 0.05, sendNotes + 0.3)
+    case terminalID: return 1 - progress(t, terminalArrives, terminalArrives + 0.25) + progress(t, sendTerminal + 0.05, sendTerminal + 0.3)
+    default: return 1
+    }
+}
+
+/// The Mac mini's desktop, in its own points. Nobody uses it meanwhile, so
+/// it has no pointer.
+func drawMini(at t: Double) {
+    draw(miniWallpaper, in: CGRect(x: 0, y: 0, width: width, height: height))
+    let shown = miniWindows.map { ($0, miniPresence($0.id, at: t)) }
+    // The front window is the top one still there.
+    let front = shown.last { $0.1 > 0.5 }?.0
+    for (window, presence) in shown {
+        let isFront = window.id == front?.id
+        drawWindow(isFront ? window.active : window.inactive, at: window.origin, size: window.size, active: isFront, opacity: presence)
+    }
+    drawMenuBar(front?.menus ?? ["Finder"], status: miniStatus)
+    drawDock(miniPinned, [])
+}
+
+// MARK: - The two screens
+
+/// Each screen's picture on the frame, in pixels. The Mac mini's is behind,
+/// at the top left; this Mac's in front, at the bottom right, over the
+/// Mac mini's lower right part.
+let backScreen = CGRect(x: 28, y: 28, width: width * 0.58, height: height * 0.58)
+let frontScreen = CGRect(x: 356, y: 212, width: width * 0.7, height: height * 0.7)
+
+/// A display: a thin dark bezel with rounded corners and a shadow, and the
+/// desktop drawn into it at its scale.
+func drawDisplay(_ screen: CGRect, bezel: Double, shadow: (blur: Double, y: Double, alpha: Double), _ desktop: () -> Void) {
+    let outer = NSBezierPath(roundedRect: screen.insetBy(dx: -bezel, dy: -bezel), xRadius: 10 + bezel, yRadius: 10 + bezel)
+    let inner = NSBezierPath(roundedRect: screen, xRadius: 7, yRadius: 7)
+    context.saveGState()
+    context.setShadow(offset: CGSize(width: 0, height: -shadow.y), blur: shadow.blur,
+                      color: NSColor.black.withAlphaComponent(shadow.alpha).cgColor)
+    color(dark ? 0x2A2B2E : 0x1C1C1E).setFill()
+    outer.fill()
+    context.restoreGState()
+    context.saveGState()
+    inner.addClip()
+    context.translateBy(x: screen.minX, y: screen.minY)
+    scale = screen.width / width
+    context.scaleBy(x: scale, y: scale)
+    desktop()
+    scale = 1
+    context.restoreGState()
+    // The bezel's edge catches a little light.
+    (dark ? NSColor(white: 1, alpha: 0.14) : NSColor(white: 1, alpha: 0.18)).setStroke()
+    let edge = NSBezierPath(roundedRect: screen.insetBy(dx: -bezel + 0.5, dy: -bezel + 0.5), xRadius: 9.5 + bezel, yRadius: 9.5 + bezel)
+    edge.lineWidth = 1
+    edge.stroke()
+}
+
+/// A screen's name: a small pill with the Mac's symbol, its left or right
+/// edge at `x` and its top at `y`.
+func drawLabel(_ text: String, symbol name: String, x: Double, y: Double, alignRight: Bool) {
+    let ink = dark ? NSColor(white: 1, alpha: 0.88) : NSColor(white: 0.12, alpha: 1)
+    let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: ink]
+    let textSize = (text as NSString).size(withAttributes: attributes)
+    let icon = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 13, weight: .medium).applying(.init(paletteColors: [ink])))
+    let iconWidth = icon.map { $0.size.width + 7 } ?? 0
+    let pillHeight = 26.0
+    let pillWidth = 12 + iconWidth + textSize.width + 13
+    let pill = CGRect(x: alignRight ? x - pillWidth : x, y: y, width: pillWidth, height: pillHeight)
+    let shape = NSBezierPath(roundedRect: pill, xRadius: pillHeight / 2, yRadius: pillHeight / 2)
+    context.saveGState()
+    context.setShadow(offset: CGSize(width: 0, height: -1), blur: 4, color: NSColor.black.withAlphaComponent(dark ? 0.4 : 0.08).cgColor)
+    (dark ? NSColor(white: 1, alpha: 0.1) : NSColor(white: 1, alpha: 0.85)).setFill()
+    shape.fill()
+    context.restoreGState()
+    (dark ? NSColor(white: 1, alpha: 0.14) : NSColor(white: 0, alpha: 0.08)).setStroke()
+    shape.lineWidth = 1
+    shape.stroke()
+    var left = pill.minX + 12
+    if let icon {
+        draw(icon, in: CGRect(x: left, y: pill.midY - icon.size.height / 2, width: icon.size.width, height: icon.size.height))
+        left += iconWidth
+    }
+    (text as NSString).draw(at: CGPoint(x: left, y: pill.midY - textSize.height / 2), withAttributes: attributes)
+}
+
+func frame(at t: Double) {
+    draw(backdrop, in: canvas)
+    let backBezel = 6.0, frontBezel = 7.0
+    drawDisplay(backScreen, bezel: backBezel, shadow: (blur: 24, y: 8, alpha: dark ? 0.5 : 0.16)) { drawMini(at: t) }
+    drawDisplay(frontScreen, bezel: frontBezel, shadow: (blur: 44, y: 18, alpha: dark ? 0.7 : 0.3)) { drawFront(at: t) }
+    drawLabel("Mac mini · Ferry Host", symbol: "macmini", x: backScreen.minX - backBezel,
+              y: backScreen.maxY + backBezel + 12, alignRight: false)
+    drawLabel("MacBook Pro · Ferry", symbol: "laptopcomputer", x: frontScreen.maxX + frontBezel,
+              y: frontScreen.minY - frontBezel - 12 - 26, alignRight: true)
 }
 
 // MARK: - Frames
 
 try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-let pixels = (Int(width * scale), Int(height * scale))
+let pixels = (Int(canvas.width), Int(canvas.height))
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
 let count = Int(duration * fps)
 for index in 0..<count {
@@ -523,7 +690,7 @@ for index in 0..<count {
         let bitmap = CGContext(data: nil, width: pixels.0, height: pixels.1, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         bitmap.translateBy(x: 0, y: Double(pixels.1))
-        bitmap.scaleBy(x: scale, y: -scale)
+        bitmap.scaleBy(x: 1, y: -1)
         context = bitmap
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: true)
