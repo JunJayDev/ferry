@@ -135,6 +135,58 @@ enum Sharing {
         }
     }
 
+    /// Whether Ferry Host has both of its permissions, as it last wrote into
+    /// host-status.json; nil while it has not said.
+    static var hostReady: Bool? {
+        guard let data = try? Data(contentsOf: FerryPaths.support.appendingPathComponent("host-status.json")),
+              let status = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let screen = status["screenRecording"] as? Bool, let access = status["accessibility"] as? Bool else { return nil }
+        return screen && access
+    }
+
+    /// The name of the notice that asks Ferry Host for its setup window
+    /// (HostApp listens for it), under its identifier so that a test copy
+    /// answers only its own Ferry.
+    static var showSetupNotice: Notification.Name? { helperID.map { Notification.Name($0 + ".showSetup") } }
+
+    /// A window dragged against the edge of this Mac's screen that faces
+    /// the Mac using its windows, and held there, opens on that Mac. On
+    /// unless turned off. Kept in Ferry Host's defaults, where it reads it
+    /// (`EdgeSender`, which also learns the side), and it is told when it
+    /// changes.
+    static var handOverEnabled: Bool {
+        get {
+            guard let id = helperID else { return true }
+            CFPreferencesAppSynchronize(id as CFString)
+            return CFPreferencesCopyAppValue(handOverKey as CFString, id as CFString) as? Bool ?? true
+        }
+        set {
+            guard let id = helperID else { return }
+            CFPreferencesSetAppValue(handOverKey as CFString, newValue as CFBoolean, id as CFString)
+            CFPreferencesAppSynchronize(id as CFString)
+            Log.info("sharing: windows held at the edge \(newValue ? "go" : "don't go") to the other Mac")
+            DistributedNotificationCenter.default().postNotificationName(
+                Notification.Name(id + ".settingsChanged"), object: nil, userInfo: nil, deliverImmediately: true)
+        }
+    }
+    private static let handOverKey = "handOver"
+
+    /// Ferry Host's setup window: its permissions and what to do on the
+    /// other Mac. Started first when it does not run; it shows the window by
+    /// itself at launch while a permission is missing.
+    static func showHostSetup() {
+        guard let notice = showSetupNotice else { return }
+        if running().contains(where: isOurs) {
+            Log.info("sharing: asking Ferry Host for its setup window")
+            DistributedNotificationCenter.default().postNotificationName(notice, object: nil, userInfo: nil, deliverImmediately: true)
+        } else {
+            launch()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                DistributedNotificationCenter.default().postNotificationName(notice, object: nil, userInfo: nil, deliverImmediately: true)
+            }
+        }
+    }
+
     /// After an update has replaced Ferry, the Ferry Host that runs is the
     /// one from before. At launch Ferry compares the version Ferry Host
     /// wrote into host-status.json with the one in its bundle, and starts it

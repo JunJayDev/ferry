@@ -72,6 +72,8 @@ public final class RemoteSession {
     public var onAppIcon: ((AppIcon) -> Void)?
     public var onDesktop: ((HostDesktop) -> Void)?
     public var onPulled: ((UInt32, Bool, String?) -> Void)?
+    /// A window pushed against the host's edge that faces this Mac.
+    public var onHandOver: ((HandOver) -> Void)?
     public var onGeometry: ((Geometry) -> Void)?
     public var onPicture: ((CVPixelBuffer, VideoFrameHeader) -> Void)?
     public var onCursor: ((CursorShape) -> Void)?
@@ -158,12 +160,14 @@ public final class RemoteSession {
             self.pingTimer?.cancel()
             self.pingTimer = nil
             guard !self.finished else { return }
-            let text = error.map { Self.explain($0, legacy: key.isLegacy) } ?? L("已断开连接。", "Disconnected.")
             let said = self.welcomed ? nil : self.refused
             // An orderly close in answer to the hello is a refusal even when
             // the reason did not arrive: hosts before protocol 4 hang up
             // before their notice is out.
             let turnedAway = !self.welcomed && (said != nil || (self.greeted && error == nil))
+            // Turned away with a reason (missing permissions, versions that
+            // differ): that reason is what the list says.
+            let text = (turnedAway ? said : nil) ?? error.map { Self.explain($0, legacy: key.isLegacy) } ?? L("已断开连接。", "Disconnected.")
             // A link that fails ends with an error; the host closing ends
             // without one.
             let farewell = self.farewellHeard
@@ -311,6 +315,9 @@ public final class RemoteSession {
         case .microphone(let state):
             Log.info("net: microphone \(state.device ?? "none"), recording: \(state.recording)")
             DispatchQueue.main.async { self.onMicrophone?(state) }
+        case .handOver(let over):
+            Log.info("net: the host hands over \(over.windowID) at the \(over.edge.rawValue) edge")
+            DispatchQueue.main.async { self.onHandOver?(over) }
         case .cursorVisible:
             break
         }
@@ -343,6 +350,16 @@ public final class RemoteSession {
         guard now - lastKeyframeRequest > 0.5 else { return }
         lastKeyframeRequest = now
         connection?.send(ClientMessage.requestKeyframe)
+    }
+
+    /// Tells the host the pointer crossed one of this Mac's edges, the time
+    /// (this Mac's uptime) turned into the host's clock. Nothing before the
+    /// clocks are matched by the first answer to a ping.
+    public func sendCrossing(_ kind: PointerCrossing.Kind, edge: ScreenEdge, time: Double) {
+        queue.async {
+            guard let offset = self.clockOffset else { return }
+            self.connection?.send(ClientMessage.crossing(PointerCrossing(kind: kind, edge: edge, time: time + offset)))
+        }
     }
 
     private func startPings() {

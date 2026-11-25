@@ -32,6 +32,9 @@ final class PickerModel: ObservableObject {
     @Published var previews: [UInt32: NSImage] = [:]
     @Published var search = ""
     @Published var notice: String?
+    /// The failure is one pairing again could mend: not when the host
+    /// turned this Mac away with a reason (missing permissions there).
+    @Published var failureCanPair = true
     @Published var pulling: UInt32?
     /// Ferry Hosts on this network, and which of them this Mac is paired with.
     @Published var hosts: [DiscoveredHost] = []
@@ -60,6 +63,9 @@ final class PickerModel: ObservableObject {
     @Published var showingShare = false
     @Published var sharing = false
     @Published var canShare = true
+    /// Whether Ferry Host, sharing this Mac, has both permissions (nil:
+    /// not known, or not sharing).
+    @Published var sharingReady: Bool?
     /// The "?" popovers.
     @Published var showingHelp = false
     @Published var showingTailscaleHelp = false
@@ -76,16 +82,6 @@ final class PickerModel: ObservableObject {
     }
     @Published var microphone: MicrophoneNote?
 
-    /// One of Ferry's settings as its item in the app menu says it, for the
-    /// gear in the window list, which shows the same items.
-    struct Setting: Identifiable, Equatable {
-        let id: Int
-        let title: String
-        let subtitle: String?
-        /// Whether it is on; nil for a command (Check for Updates…).
-        let on: Bool?
-        let enabled: Bool
-    }
     /// How the windows are shown: pictures in a grid, or a list grouped by
     /// app. Kept for the next launch.
     enum ListStyle: String { case grid, list }
@@ -93,14 +89,15 @@ final class PickerModel: ObservableObject {
         didSet { UserDefaults.standard.set(listStyle.rawValue, forKey: "windowListStyle") }
     }
 
-    /// The settings in groups, a line between two groups.
-    @Published var settings: [[Setting]] = []
-    var onSetting: ((Int) -> Void)?
+    /// The gear: the Settings window.
+    var onOpenSettings: (() -> Void)?
 
     var onPull: ((WindowInfo) -> Void)?
     var onRelease: ((WindowInfo) -> Void)?
     var onConnect: ((String) -> Void)?
     var onChoose: ((DiscoveredHost) -> Void)?
+    /// Leaves the connected Mac for the list of Macs.
+    var onDisconnect: (() -> Void)?
     var onPair: ((String) -> Void)?
     var onCancelPairing: (() -> Void)?
     /// Opens the Tailscale app, or the page to get it from.
@@ -116,6 +113,8 @@ final class PickerModel: ObservableObject {
     var onOpenWebsite: ((URL) -> Void)?
     /// Turns sharing this Mac's windows on or off.
     var onShare: ((Bool) -> Void)?
+    /// Opens Ferry Host's setup window.
+    var onOpenHostSetup: (() -> Void)?
 
     /// What the part of the list for this network shows.
     var nearby: HostSearch.Nearby {
@@ -198,13 +197,45 @@ struct PickerView: View {
         .windowGround()
         // In the row of the window's three buttons while connected (the
         // app sets whether the title shows).
-        .navigationTitle(model.status == .ready ? model.hostName : "")
-        .navigationSubtitle(model.status == .ready ? windowCount : "")
+        .toolbar {
+            // The connected list has its own row of buttons (WindowList),
+            // the gear at its end; the other screens have the gear alone.
+            if model.status == .ready {
+                // The connected Mac's name, its windows' count and a ⌄: a
+                // click switches to another Mac. Drawn here, as the window's
+                // own title shows no menu (the window keeps the name for
+                // Mission Control; ClientApp sets it and hides it).
+                ToolbarItem(placement: .navigation) {
+                    Menu { SwitchMacItems(model: model) } label: {
+                        HStack(spacing: 6) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(model.hostName).font(.headline).lineLimit(1)
+                                Text(windowCount).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .menuIndicator(.hidden)
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help(L("切换 Mac", "Switch Mac"))
+                }
+                // What the hidden title used to fill: the list's buttons stay
+                // at the right end.
+                if #available(macOS 26.0, *) { ToolbarSpacer(.flexible) }
+            } else {
+                ToolbarItem(placement: .automatic) { SettingsMenu(model: model) }
+            }
+        }
     }
 
-    private var windowCount: String {
-        let count = model.windows.count
-        return count == 1 ? L("1 个打开的窗口", "1 open window") : L("\(count) 个打开的窗口", "\(count) open windows")
+    private var windowCount: String { Self.windowCount(model.windows.count) }
+
+    static func windowCount(_ count: Int) -> String {
+        count == 1 ? L("1 个打开的窗口", "1 open window") : L("\(count) 个打开的窗口", "\(count) open windows")
     }
 
     /// The host's name once it said it, its address until then.
@@ -342,11 +373,16 @@ private struct Chooser: View {
         return nil
     }
 
+    // Anchored at the top, a little way down the window, not centred: a
+    // row that opens pushes what is under it down, and the rest stays
+    // where it was (the owner, 2026-11-25).
     var body: some View {
         GeometryReader { geometry in
             ScrollView {
                 content
-                    .frame(minHeight: geometry.size.height)
+                    .padding(.top, max(0, geometry.size.height * 0.1))
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .overlayScrollers()
             }
             .scrollBounceBehavior(.basedOnSize)
         }
@@ -386,9 +422,32 @@ private struct Chooser: View {
                     Button(L("重试", "Try Again")) { model.onConnect?(model.address) }
                         .buttonStyle(.prominent)
                         .keyboardShortcut(.defaultAction)
-                    Button(L("配对", "Pair")) { model.onPair?(model.address) }
+                    if model.failureCanPair {
+                        Button(L("配对", "Pair")) { model.onPair?(model.address) }
+                            .buttonStyle(.secondary)
+                            .help(L("与该地址的 Mac 配对。", "Pair with the Mac at this address."))
+                    }
+                }
+            }
+        } else if model.sharing && model.hostCards.isEmpty {
+            // This Mac shares its windows and nothing is here to connect
+            // to: say how sharing stands, not that no Mac was found.
+            Hero {
+                AppIconView(side: 72)
+            } title: {
+                model.sharingReady == false ? L("完成共享设置", "Finish Setting Up Sharing") : L("窗口共享已就绪", "Window Sharing Is Ready")
+            } line: {
+                model.sharingReady == false
+                    ? L("Ferry Host 需要权限才能共享窗口。", "Ferry Host needs permissions to share windows.")
+                    : L("现可在另一台 Mac 的 Ferry 中使用这台 Mac 的窗口。", "You can now use this Mac’s windows in Ferry on another Mac.")
+            } actions: {
+                if model.sharingReady == false {
+                    Button(L("打开 Ferry Host 设置", "Open Ferry Host Settings")) { model.onOpenHostSetup?() }
+                        .buttonStyle(.prominent)
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    Button(L("打开 Ferry Host 设置", "Open Ferry Host Settings")) { model.onOpenHostSetup?() }
                         .buttonStyle(.secondary)
-                        .help(L("与该地址的 Mac 配对。", "Pair with the Mac at this address."))
                 }
             }
         } else {
@@ -883,12 +942,22 @@ private struct CodeDigits: View {
 private struct WindowList: View {
     @ObservedObject var model: PickerModel
 
+    /// One measure for the edges and one for the space between things, so
+    /// the search field and the cards share their edges and every gap is
+    /// the same (the owner, 2026-11-26: gaps of all sizes).
+    static let gutter: CGFloat = 20
+    /// Every space from top to bottom: above and below the search field,
+    /// between cards, between a row of pictures and the next.
+    static let gap: CGFloat = 16
+    /// A row in a list card, the app's own row too.
+    static let rowHeight: CGFloat = 30
+
     var body: some View {
         VStack(spacing: 0) {
             searchField
-                .padding(.horizontal, 22)
-                .padding(.top, 8)
-                .padding(.bottom, 6)
+                .padding(.horizontal, Self.gutter)
+                .padding(.top, Self.gap)
+                .padding(.bottom, Self.gap)
             let shown = model.shownWindows
             if shown.isEmpty {
                 Spacer()
@@ -900,10 +969,15 @@ private struct WindowList: View {
                 Spacer()
             } else {
                 ScrollView {
-                    switch model.listStyle {
-                    case .grid: grid(shown)
-                    case .list: list(shown)
+                    Group {
+                        switch model.listStyle {
+                        case .grid: grid(shown)
+                        case .list: list(shown)
+                        }
                     }
+                    .padding(.horizontal, Self.gutter)
+                    .padding(.bottom, Self.gutter)
+                    .overlayScrollers()
                 }
             }
         }
@@ -928,8 +1002,10 @@ private struct WindowList: View {
     }
 
     private func grid(_ shown: [WindowInfo]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 280), spacing: 18, alignment: .bottom)],
-                  spacing: 22) {
+        // A row is as tall as its tallest picture, so the space between rows
+        // is the same whatever shape the windows are.
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 280), spacing: Self.gutter, alignment: .bottom)],
+                  spacing: Self.gap) {
             ForEach(shown) { window in
                 WindowCard(window: window, icon: model.icons[window.pid], preview: model.previews[window.id],
                            busy: model.pulling == window.id,
@@ -937,9 +1013,6 @@ private struct WindowList: View {
                            release: { model.onRelease?(window) })
             }
         }
-        .padding(.horizontal, 22)
-        .padding(.top, 12)
-        .padding(.bottom, 20)
     }
 
     /// Each app a card: its icon and name, then a row per window.
@@ -948,34 +1021,33 @@ private struct WindowList: View {
         for window in shown {
             if groups.last?.first?.pid == window.pid { groups[groups.count - 1].append(window) } else { groups.append([window]) }
         }
-        return LazyVStack(spacing: 12) {
+        // The app's row and its windows' rows are the same height, inside
+        // the same inset, so the card has one rhythm top to bottom.
+        return LazyVStack(spacing: Self.gap) {
             ForEach(groups, id: \.first!.pid) { windows in
                 VStack(spacing: 0) {
                     HStack(spacing: 8) {
                         if let icon = model.icons[windows[0].pid] {
-                            Image(nsImage: icon).resizable().frame(width: 20, height: 20)
+                            Image(nsImage: icon).resizable().frame(width: 18, height: 18)
                         }
                         Text(windows[0].app)
                             .font(.system(size: 13, weight: .semibold))
                             .lineLimit(1)
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 10)
-                    .padding(.bottom, 6)
+                    .padding(.horizontal, WindowRow.inset)
+                    .frame(height: Self.rowHeight)
                     ForEach(windows) { window in
                         WindowRow(window: window, busy: model.pulling == window.id,
                                   action: { model.onPull?(window) },
                                   release: { model.onRelease?(window) })
+                            .frame(height: Self.rowHeight)
                     }
                 }
-                .padding(.bottom, 6)
+                .padding(WindowRow.cardPadding)
                 .cardSurface()
             }
         }
-        .padding(.horizontal, 22)
-        .padding(.top, 8)
-        .padding(.bottom, 20)
     }
 
     private var host: String { model.hostName }
@@ -1005,10 +1077,9 @@ private struct WindowList: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 32)
-        .background(MacLook.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(MacLook.hairline))
+        .padding(.horizontal, WindowRow.cardPadding + WindowRow.inset)
+        .frame(height: 34)
+        .cardSurface()
     }
 
     /// What the badge means, and what to do when the answer is no.
@@ -1040,42 +1111,48 @@ private struct WindowList: View {
     }
 }
 
-/// The gear at the right of the title bar row: the settings that are also
-/// in the app menu, the same items.
+/// The menu under the connected Mac's name in the title bar: the Macs that
+/// share their windows, the connected one checked; a click on another
+/// leaves this one for it. Disconnect goes back to the list of Macs.
+private struct SwitchMacItems: View {
+    @ObservedObject var model: PickerModel
+
+    var body: some View {
+        ForEach(model.hostCards) { card in
+            Toggle(isOn: Binding(get: { isConnected(card) }, set: { _ in
+                if !isConnected(card) { model.onChoose?(card.host) }
+            })) {
+                Text(card.host.name)
+            }
+        }
+        if !model.hostCards.isEmpty { Divider() }
+        Button(L("断开连接", "Disconnect")) { model.onDisconnect?() }
+    }
+
+    private func isConnected(_ card: PickerModel.HostCard) -> Bool {
+        card.host.address == model.address || card.host.name == model.hostName
+    }
+}
+
+/// The gear at the right of the title bar row: the Settings window.
 private struct SettingsMenu: View {
     @ObservedObject var model: PickerModel
 
     var body: some View {
-        Menu {
-            ForEach(Array(model.settings.enumerated()), id: \.offset) { index, group in
-                if index > 0 { Divider() }
-                ForEach(group) { setting in
-                    Group {
-                        if let on = setting.on {
-                            Toggle(isOn: Binding(get: { on }, set: { _ in model.onSetting?(setting.id) })) { label(setting) }
-                        } else {
-                            Button { model.onSetting?(setting.id) } label: { label(setting) }
-                        }
-                    }
-                    .disabled(!setting.enabled)
-                }
-            }
-        } label: {
+        Button { model.onOpenSettings?() } label: {
             Label(L("设置", "Settings"), systemImage: "gearshape")
         }
-        .menuIndicator(.hidden)
         .help(L("设置", "Settings"))
-    }
-
-    @ViewBuilder private func label(_ setting: PickerModel.Setting) -> some View {
-        Text(setting.title)
-        if let subtitle = setting.subtitle { Text(subtitle) }
     }
 }
 
 /// One window in the list view: its title, where it is, and Send Back for
 /// one that is on this Mac. A click brings it over.
 private struct WindowRow: View {
+    /// Between the card's edge and a row's highlight.
+    static let cardPadding: CGFloat = 6
+    /// Between a row's highlight and its words.
+    static let inset: CGFloat = 8
     let window: WindowInfo
     let busy: Bool
     let action: () -> Void
@@ -1101,7 +1178,7 @@ private struct WindowRow: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1112,11 +1189,9 @@ private struct WindowRow: View {
                     .help(L("将此窗口送回另一台 Mac，窗口会保持打开。", "Send this window back to the other Mac. It stays open."))
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
+        .padding(.horizontal, Self.inset)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
             .fill(hovering ? MacLook.accent.opacity(0.10) : .clear))
-        .padding(.horizontal, 6)
         .onHover { hovering = $0 }
         .help(window.title.isEmpty ? window.app : window.app + " — " + window.title)
         .accessibilityElement(children: .contain)
@@ -1139,11 +1214,20 @@ private struct WindowCard: View {
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: MacLook.windowCorner, style: .continuous) }
 
+    /// The picture's own shape, width over height: no space above a wide
+    /// window. A very tall one is shown narrower inside a box no taller
+    /// than 4:3 upright, a very wide one no flatter than 2.4:1.
+    private var frameAspect: CGFloat {
+        let size = preview?.size ?? CGSize(width: window.width, height: window.height)
+        guard size.width > 0, size.height > 0 else { return 4.0 / 3 }
+        return max(0.75, min(2.4, size.width / size.height))
+    }
+
     var body: some View {
         VStack(spacing: 9) {
             Button(action: action) {
                 Color.clear
-                    .aspectRatio(4.0 / 3, contentMode: .fit)
+                    .aspectRatio(frameAspect, contentMode: .fit)
                     .overlay(alignment: .bottom) { picture }
                     .contentShape(Rectangle())
             }
@@ -1185,7 +1269,7 @@ private struct WindowCard: View {
             } else {
                 // Not here yet: the window's place, in its shape, with what is known of it.
                 MacLook.surface
-                    .aspectRatio(window.width > 0 && window.height > 0 ? max(0.75, min(2, window.width / window.height)) : 1.5,
+                    .aspectRatio(frameAspect,
                                  contentMode: .fit)
                     .overlay {
                         if let icon {

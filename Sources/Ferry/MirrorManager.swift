@@ -37,6 +37,8 @@ final class MirrorManager {
     private let stageSize: CGSize
 
     private var windows: [UInt32: MirrorWindow] = [:]
+    /// Windows to put in front of every app when they appear.
+    var comeForward: Set<UInt32> = []
     /// The layout on screen now, front to back.
     private(set) var layout: [StageWindow] = []
     /// Windows minimized on the host; their local windows sit in the Dock.
@@ -398,7 +400,14 @@ final class MirrorManager {
         }
         layout = incoming
         for window in created {
-            window.orderFront(nil)
+            // A window handed over by dragging it against the other Mac's
+            // edge arrives while another app is in front here: it comes over
+            // that app, where the pointer is about to come looking for it.
+            if comeForward.remove(window.remoteID) != nil {
+                window.orderFrontRegardless()
+            } else {
+                window.orderFront(nil)
+            }
         }
         restack(created: created)
         // Its window may have gone, moved, changed size, or only now be

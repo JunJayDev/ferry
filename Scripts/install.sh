@@ -48,8 +48,8 @@ for old in "/Applications/Ferry Host.app" "$HOME/Applications/Ferry Host.app"; d
     [ -d "$old" ] || continue
     echo
     echo "A stand-alone Ferry Host from an earlier version is at $old."
-    echo "Ferry now carries Ferry Host inside it. Quit the old one (its menu bar item, Quit Ferry Host),"
+    echo "Ferry now carries Ferry Host inside it. Quit the old one (its menu bar item: Quit Ferry Host, or Stop Sharing in newer ones),"
     echo "remove it from System Settings → General → Login Items, and move it to the Trash."
-    echo "If this Mac shares its windows, then turn on Share This Mac's Windows in Ferry's app menu;"
+    echo "If this Mac shares its windows, then turn on Share This Mac's Windows in Ferry's Settings (⌘,);"
     echo "the permissions it was given stay, as Ferry Host keeps its identifier."
 done

@@ -37,6 +37,19 @@ import Network
 //                             small window of their own, which shows a grey
 //                             capsule in their place
 //
+// As Ferry Host does when a window is dragged against the edge that faces
+// the client (EdgeSender):
+//
+//   --hand-over 3:101:left:0.5,7:102:bottom:0.5:last
+//                             at 3 seconds after hello, hands window 101
+//                             over at the client's left edge, half way
+//                             down; at 7, window 102 at the bottom edge of
+//                             the client's last display (as its hello lists
+//                             them; "first" too), in the middle, as Ferry
+//                             Host does when Universal Control's arrangement
+//                             names the display. Only to a client that takes
+//                             hand-overs.
+//
 // It speaks the real protocol over the real connection (pairing included:
 // it allows every request after a second and prints the number), but owns
 // no display and touches nothing on this Mac: no permissions, no pointer,
@@ -85,6 +98,8 @@ final class MockHost {
     var refusal: String?
     /// The front window's buttons are covered, as macOS 27 covers them.
     var shareCover = false
+    /// --hand-over: when (seconds after hello), which window, where.
+    var handOvers: [(after: Double, id: UInt32, edge: ScreenEdge, along: Double, display: String?)] = []
     /// Connected and not yet heard from; one of them becomes the session.
     private var candidates: [FerryConnection] = []
     private var windows: [MockWindow]
@@ -243,8 +258,25 @@ final class MockHost {
                 return
             }
             send(.welcome(Welcome(version: Ferry.protocolVersion, hostName: name, screenRecording: true,
-                                  accessibility: true, tailscaleAddress: nil, appIcons: true, desktop: true)))
+                                  accessibility: true, tailscaleAddress: nil, appIcons: true, desktop: true, handOver: true)))
             if let connection { sound.hello(connection, version: hello.version) }
+            if hello.handOver == true {
+                for planned in handOvers {
+                    queue.asyncAfter(deadline: .now() + planned.after) {
+                        guard let window = self.windows.first(where: { $0.id == planned.id }) else { return }
+                        let size = (window.frame ?? window.home).size
+                        let displays = hello.displays ?? []
+                        let display = planned.display == "first" ? displays.first : planned.display == "last" ? displays.last : nil
+                        print("mock: handing over \(planned.id) at the \(planned.edge.rawValue) edge, \(planned.along) along, display \(display ?? "none") of \(displays)")
+                        self.send(.handOver(HandOver(windowID: planned.id, edge: planned.edge, along: planned.along,
+                                                     grabX: display == nil ? 150 : size.width / 2,
+                                                     grabY: display == nil ? 12 : size.height / 2,
+                                                     width: size.width, height: size.height, display: display)))
+                    }
+                }
+            } else if !handOvers.isEmpty {
+                print("mock: this client does not take hand-overs")
+            }
         case .listWindows:
             let list = windows.map {
                 WindowInfo(id: $0.id, pid: $0.pid, app: $0.app, bundleID: $0.bundleID ?? "mock.\($0.app.lowercased())", title: $0.title,
@@ -419,6 +451,10 @@ final class MockHost {
             dirty = true
         case .ping(let id, let clientTime):
             send(.pong(id: id, clientTime: clientTime, hostTime: uptime()))
+        case .crossing(let crossing):
+            // How far the host clock is from when it arrived tells whether
+            // the client converted its time.
+            print("mock: crossing \(crossing.kind.rawValue) at the \(crossing.edge.rawValue) edge, \(String(format: "%.2f", uptime() - crossing.time)) s ago")
         case .clipboard(let content):
             print("mock: clipboard \(content.items.keys.sorted())")
         case .inputSource(let id):
@@ -729,6 +765,12 @@ do {
     // --refuse <text>: answer every hello with this notice and hang up; --hang-up: hang up without one.
     host.refusal = option("--refuse") ?? (arguments.contains("--hang-up") ? "" : nil)
     host.shareCover = arguments.contains("--share-cover")
+    host.handOvers = (option("--hand-over") ?? "").split(separator: ",").compactMap { item in
+        let parts = item.split(separator: ":").map(String.init)
+        guard parts.count >= 4, let after = Double(parts[0]), let id = UInt32(parts[1]),
+              let edge = ScreenEdge(rawValue: parts[2]), let along = Double(parts[3]) else { return nil }
+        return (after, id, edge, along, parts.count > 4 ? parts[4] : nil)
+    }
     host.start()
     sound.start()
     print("mock: pairing on port \(port + 1); connect a client to this Mac's address")

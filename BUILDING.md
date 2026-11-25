@@ -23,8 +23,8 @@ Scripts/build.sh            # build and sign the apps into build/
 test app, see [Tests](#tests)). Ferry Host, the menu bar helper for the Mac
 whose windows are shared, is inside Ferry at
 `Ferry.app/Contents/Library/LoginItems/Ferry Host.app`, with a bundle
-identifier of its own. It runs only after **Share This Mac's Windows** is
-turned on in Ferry: Ferry then registers it as its login item
+identifier of its own. It runs only after **Share This Mac’s Windows** is
+turned on in Ferry's Settings: Ferry then registers it as its login item
 (`SMAppService.loginItem`), which starts it now and at every login; off
 unregisters and quits it. `Ferry --sharing on|off|status` does the same
 from a script. See `Sources/Ferry/Sharing.swift`.
@@ -43,14 +43,17 @@ Scripts/deploy.sh <ssh-host>    # copies Ferry to the other Mac over SSH and tur
 ```
 
 `deploy.sh` is optional. You can copy `Ferry.app` to the other Mac any way
-you like and turn on **Share This Mac's Windows** there. If you use it, it
+you like and turn on **Share This Mac’s Windows** in Ferry's Settings there. If you use it, it
 also creates a shared secret and puts a copy on both Macs, so the client can
 connect without pairing.
 
 Earlier versions had a separate `Ferry Host.app`. `install.sh` says what to
 do when it finds one; `deploy.sh` moves the one in the other Mac's
-`~/Applications` to its Trash. Ferry Host keeps its bundle identifier, so
-the permissions given to it stay.
+`~/Applications` (and a Ferry there from before it went into
+`/Applications`) to its Trash. Ferry Host keeps its bundle identifier, but
+macOS asks for Screen Recording and Accessibility again once it runs from
+another place: allow them there again, and remove the old entry from those
+lists in System Settings if it is still shown.
 
 ## Package for others
 
@@ -127,9 +130,8 @@ Logs are in `~/Library/Logs/Ferry/` on each Mac: `host.log` on the host,
 
 While a window is over, the host's desktop is larger by the virtual display.
 Mouse-sharing programs such as Deskflow, Synergy or Barrier place their
-screen edges by percent of the whole desktop, so their edges move.
-`Sources/Ferry/DesktopCommand.swift` describes a hook that can rewrite their
-settings each time; `Scripts/deskflow-follow.py` does it for Deskflow.
+screen edges by percent of the whole desktop, so their edges move. Ferry does
+not change their settings.
 
 ## Website
 

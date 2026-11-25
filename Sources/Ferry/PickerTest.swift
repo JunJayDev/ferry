@@ -11,7 +11,8 @@ import FerryKit
 ///     {"wait": 1.0}
 ///     {"state": {"status": "choosing" | "connecting" | "failed" | "replaced"
 ///                | "contacting" | "confirming", "reason": "…", "code": "123456",
-///                "host": "Mac mini", "address": "mac-mini.local"}}
+///                "host": "Mac mini", "address": "mac-mini.local",
+///                "sharing": true, "sharingReady": false}}
 ///     {"press": "connect" | "pair" | "cancel" | "takeBack" | "searchAgain"
 ///               | "openLocalNetwork" | "openTailscale" | "checkTailscale"
 ///               | "website" | "shareOn" | "shareOff" | "address" | "tailscale"
@@ -99,6 +100,8 @@ final class PickerTest {
         case "confirming": model.status = .pairing(.confirming(code: state["code"] as? String ?? "000000", host: host))
         default: model.status = .choosing
         }
+        if let sharing = state["sharing"] as? Bool { model.sharing = sharing }
+        if let ready = state["sharingReady"] as? Bool { model.sharingReady = ready }
         Log.info("picker-test: status \(model.status)")
     }
 

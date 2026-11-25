@@ -3,21 +3,18 @@ import FerryKit
 
 final class HostApp: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
-    private var setupShownForRefusal = Date.distantPast
+    private var setupShownForRefusal = false
     private var statusTimer: Timer?
-    private var permissionLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private var sessionLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private var loginLine = NSMenuItem(title: L("登录时启动", "Open at Login"), action: nil, keyEquivalent: "")
+    /// The menu's first line: sharing, with whom, or what is missing.
+    private var statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private var server: Server?
+    private let edgeSender = EdgeSender()
     private var debugStage: Stage?
-    private var remoteLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private var remoteButton = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     /// The client's microphone reaches this Mac's apps through a loopback
     /// device; the menu says whether there is one and whether apps that
     /// record from the default input get it.
     private let microphone = VirtualMicrophone()
     private var microphoneFacts = VirtualMicrophone.Facts()
-    private var microphoneLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private var microphoneButton = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     /// What Tailscale on this Mac says: the way here from another network.
     private var tailscale: TailscaleStatus?
@@ -113,17 +110,30 @@ final class HostApp: NSObject, NSApplicationDelegate {
         do {
             let server = try Server(microphone: microphone)
             server.onSessionChange = { [weak self] in self?.refreshStatus() }
+            // Ferry asks for the setup window (its gear, its list on a Mac
+            // that shares): Sharing.showHostSetup.
+            if let id = Bundle.main.bundleIdentifier {
+                DistributedNotificationCenter.default().addObserver(forName: Notification.Name(id + ".showSetup"), object: nil, queue: .main) { [weak self] _ in
+                    Log.info("setup: asked for by Ferry")
+                    self?.setup?.show()
+                }
+            }
             // Someone tries to connect while the permissions are missing:
-            // say so here too, at most once a minute.
+            // say so here too, once a run. The other Mac keeps trying every
+            // half minute; bringing the window forward each time pulled it
+            // in front of whatever the user was doing (the owner, 2026-11-26).
             NotificationCenter.default.addObserver(forName: Session.turnedAwayForPermissions, object: nil, queue: .main) { [weak self] _ in
-                guard let self, Date().timeIntervalSince(self.setupShownForRefusal) > 60 else { return }
-                self.setupShownForRefusal = Date()
+                guard let self, !self.setupShownForRefusal else { return }
+                self.setupShownForRefusal = true
                 Log.info("setup: shown because a device was turned away for missing permissions")
                 self.setup?.show()
             }
             server.onPairingRequest = { [weak self] request in self?.ask(request) }
             server.start()
             self.server = server
+            edgeSender.client = { [weak server] in server?.handOverClient }
+            server.onCrossing = { [weak self] crossing in self?.edgeSender.clientCrossed(crossing) }
+            edgeSender.onHandOver = { [weak server] over, home in server?.handOver(over, home: home) }
         } catch {
             Log.error("server: could not start: \(error)")
         }
@@ -213,59 +223,67 @@ final class HostApp: NSObject, NSApplicationDelegate {
         Log.flush()
     }
 
+    /// The menu bar's ferry: how sharing stands, Ferry itself, the
+    /// permissions, the paired Macs, and Stop Sharing (the owner, 2026-11-26:
+    /// no ports, addresses or long sentences).
     private func installStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = FerryGlyph.menuBar()
         let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: "Ferry Host", action: nil, keyEquivalent: ""))
-        menu.addItem(sessionLine)
-        permissionLine.target = self
-        menu.addItem(permissionLine)
+        statusLine.target = self
+        menu.addItem(statusLine)
         menu.addItem(.separator())
+        if LoginItem.parent != nil {
+            let open = NSMenuItem(title: L("打开 Ferry", "Open Ferry"), action: #selector(openFerry), keyEquivalent: "")
+            open.target = self
+            menu.addItem(open)
+        }
+        let settings = NSMenuItem(title: L("Ferry Host 设置…", "Ferry Host Settings…"), action: #selector(showSetup), keyEquivalent: "")
+        settings.target = self
+        menu.addItem(settings)
         let paired = NSMenuItem(title: L("已配对的 Mac", "Paired Macs"), action: nil, keyEquivalent: "")
         paired.submenu = NSMenu()
         paired.submenu?.delegate = self
         menu.addItem(paired)
-        menu.addItem(remoteLine)
-        remoteButton.target = self
-        remoteButton.action = #selector(remoteAction)
-        menu.addItem(remoteButton)
-        menu.addItem(microphoneLine)
         microphoneButton.target = self
         microphoneButton.action = #selector(makeMicrophoneDefault)
         menu.addItem(microphoneButton)
         menu.addItem(.separator())
-        // Opening the menu asks Tailscale again.
+        let stop = NSMenuItem(title: L("停止共享", "Stop Sharing"), action: #selector(stopSharing), keyEquivalent: "")
+        stop.target = self
+        menu.addItem(stop)
         menu.delegate = self
-        let settings = NSMenuItem(title: L("设置 Ferry Host…", "Set Up Ferry Host…"), action: #selector(showSetup), keyEquivalent: "")
-        settings.target = self
-        menu.addItem(settings)
-        loginLine.target = self
-        loginLine.action = #selector(toggleLoginItem)
-        menu.addItem(loginLine)
-        let quit = NSMenuItem(title: L("退出 Ferry Host", "Quit Ferry Host"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        menu.addItem(quit)
         item.menu = menu
         statusItem = item
-        showRemoteAccess()
         showMicrophone()
+    }
+
+    /// Ferry, the app this one is inside.
+    @objc private func openFerry() {
+        guard let ferry = LoginItem.parent else { return }
+        NSWorkspace.shared.openApplication(at: ferry, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// Sharing off: Ferry unregisters this login item, which ends this
+    /// process; a stand-alone copy just quits.
+    @objc private func stopSharing() {
+        Log.info("menu: stop sharing")
+        if LoginItem.parent != nil {
+            LoginItem.set(false)
+        } else {
+            NSApp.terminate(nil)
+        }
     }
 
     private func showMicrophone() {
         let menu = VirtualMicrophone.MenuText(microphoneFacts)
-        microphoneLine.title = menu.line
-        microphoneLine.toolTip = menu.help
+        microphoneButton.toolTip = menu.help
         microphoneButton.title = menu.button ?? ""
         microphoneButton.isHidden = menu.button == nil
     }
 
     @objc private func makeMicrophoneDefault() {
         microphone.makeDefaultInput()
-    }
-
-    @objc private func toggleLoginItem() {
-        LoginItem.set(!LoginItem.isOn)
-        refreshStatus()
     }
 
     /// The setup window, from the menu: the permissions' state and the way
@@ -285,27 +303,6 @@ final class HostApp: NSObject, NSApplicationDelegate {
             let access = RemoteAccess(status, hasApp: FileManager.default.fileExists(atPath: Tailscale.app.path))
             if access != self.remoteAccess { Log.info("tailscale: \(status.state.rawValue)\(status.own.map { ", this Mac is \($0.address)" } ?? "")") }
             self.remoteAccess = access
-            self.showRemoteAccess()
-        }
-    }
-
-    private func showRemoteAccess() {
-        remoteLine.title = remoteAccess.title
-        remoteButton.title = remoteAccess.action?.title ?? ""
-        remoteButton.isHidden = remoteAccess.action == nil
-    }
-
-    @objc private func remoteAction() {
-        switch remoteAccess.action {
-        case .copyAddress(let address):
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(address, forType: .string)
-        case .openTailscale:
-            NSWorkspace.shared.open(Tailscale.app)
-        case .download:
-            NSWorkspace.shared.open(Tailscale.downloadPage)
-        case nil:
-            break
         }
     }
 
@@ -316,13 +313,15 @@ final class HostApp: NSObject, NSApplicationDelegate {
             var missing: [String] = []
             if !screen { missing.append(L("屏幕录制", "Screen Recording")) }
             if !accessibility { missing.append(L("辅助功能", "Accessibility")) }
-            self.permissionLine.title = missing.isEmpty
-                ? L("权限：都已允许", "Permissions: all allowed")
-                : L("缺少权限：", "Missing permissions: ") + missing.joined(separator: L("、", ", "))
-            // What is missing is dealt with in the setup window.
-            self.permissionLine.action = missing.isEmpty ? nil : #selector(self.showSetup)
-            self.sessionLine.title = self.server?.statusText ?? L("没有在监听", "Not listening")
-            self.loginLine.state = LoginItem.lastKnown ? .on : .off
+            if !missing.isEmpty {
+                // A click opens the setup window, where they are allowed.
+                self.statusLine.title = L("需要权限才能共享…", "Permissions Required to Share…")
+                self.statusLine.action = #selector(self.showSetup)
+            } else {
+                self.statusLine.title = self.server?.clientName.map { L("正在与 \($0) 共享", "Sharing with \($0)") }
+                    ?? L("正在共享，等待连接", "Sharing: Waiting for Connection")
+                self.statusLine.action = nil
+            }
             self.writeStatus(screen: screen, accessibility: accessibility)
         }
     }
@@ -382,8 +381,7 @@ extension HostApp: NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         guard menu === statusItem?.menu else { return }
         refreshTailscale()
-        // Ferry or System Settings may have switched it.
-        LoginItem.refresh { [weak self] on in self?.loginLine.state = on ? .on : .off }
+        refreshStatus()
     }
 
     /// The paired Macs, read afresh each time the submenu opens.
@@ -392,13 +390,13 @@ extension HostApp: NSMenuDelegate {
         menu.removeAllItems()
         let devices = server?.pairedDevices ?? []
         if devices.isEmpty {
-            menu.addItem(NSMenuItem(title: L("还没有配对的 Mac", "No Paired Macs Yet"), action: nil, keyEquivalent: ""))
+            menu.addItem(NSMenuItem(title: L("没有已配对的 Mac", "No Paired Macs"), action: nil, keyEquivalent: ""))
         }
         for device in devices {
             let actions = NSMenu()
             let added = device.added.formatted(date: .abbreviated, time: .shortened)
-            actions.addItem(NSMenuItem(title: L("配对于 \(added)", "Paired \(added)"), action: nil, keyEquivalent: ""))
-            let remove = actions.addItem(withTitle: L("移除配对", "Remove Pairing"), action: #selector(unpair(_:)), keyEquivalent: "")
+            actions.addItem(NSMenuItem(title: L("配对时间：\(added)", "Paired: \(added)"), action: nil, keyEquivalent: ""))
+            let remove = actions.addItem(withTitle: L("取消配对", "Unpair"), action: #selector(unpair(_:)), keyEquivalent: "")
             remove.target = self
             remove.representedObject = device.id
             let item = menu.addItem(withTitle: device.name, action: nil, keyEquivalent: "")

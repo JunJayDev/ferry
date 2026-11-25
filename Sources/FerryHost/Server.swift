@@ -14,6 +14,8 @@ final class Server {
     private var candidates: [Session] = []
     private let microphone: VirtualMicrophone
     var onSessionChange: (() -> Void)?
+    /// The connected client's pointer crossed one of its edges. Main queue.
+    var onCrossing: ((PointerCrossing) -> Void)?
     /// A Mac asks to pair; answer on the main queue.
     var onPairingRequest: ((PairingRequest) -> Void)?
 
@@ -65,11 +67,6 @@ final class Server {
 
     var clientName: String? { session?.clientName }
 
-    var statusText: String {
-        if let name = session?.clientName { return L("已连接：\(name)", "Connected: \(name)") }
-        return L("等待连接，端口 \(port)", "Waiting for a connection on port \(port)")
-    }
-
     func start() {
         listener.onConnection = { [weak self] connection in self?.accept(connection) }
         listener.start(keys: keys())
@@ -102,6 +99,17 @@ final class Server {
 
     var hasSession: Bool { session != nil }
 
+    /// The connected client, when it takes the windows dragged to the edge:
+    /// its name and its displays' UUIDs.
+    var handOverClient: (name: String, displays: [String])? {
+        guard let session, session.takesHandOver, let name = session.clientName else { return nil }
+        return (name, session.clientDisplays)
+    }
+
+    func handOver(_ over: HandOver, home: CGRect) {
+        session?.handOver(over, home: home)
+    }
+
     private func accept(_ connection: NWConnection) {
         Log.info("server: connection from \(connection.endpoint)")
         // Not the session yet. The client's network stack may open several
@@ -122,6 +130,10 @@ final class Server {
             }
         }
         candidate.onChange = { [weak self] in self?.onSessionChange?() }
+        candidate.onCrossing = { [weak self, weak candidate] crossing in
+            guard let self, let candidate, self.session === candidate else { return }
+            self.onCrossing?(crossing)
+        }
         candidate.start()
     }
 

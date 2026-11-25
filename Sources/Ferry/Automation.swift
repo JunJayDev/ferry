@@ -73,8 +73,16 @@ import FerryKit
 ///                                            the bar), each alone with its transparent
 ///                                            corners and no shadow, and where each is,
 ///                                            to --dump (ClientApp.shootWindows)
-///     {"setting": "Sound"}                   a click on the first setting under the
-///                                            window list's gear whose title has this
+///     {"settings": true}                     open the Settings window
+///     {"pointerAt": "left"}                  the pointer seen at this Mac's left (or
+///                                            right) outer edge, as when it comes over
+///                                            from the other Mac (CrossingWatcher)
+///     {"sharingShown": true}                 Settings shows sharing's rows as if it
+///                                            were on (for settingsShot)
+///     {"switch": "sound", "on": false}       a switch in Settings (SettingsModel.Switch)
+///     {"settingsShot": "name"}               a picture of the Settings window, to --dump
+///     {"disconnect": true}                   what Switch Mac → Disconnect does (later
+///                                            steps that need no host still run)
 ///     {"listStyle": "list"}                  the window list as a list ("grid": pictures)
 ///     {"snapshot": "name"}                   write the window list as name.png to --dump
 ///     {"pickerShot": "name"}                 a picture of the window list as the screen
@@ -116,7 +124,8 @@ final class Automation {
     }
 
     private func next() {
-        guard index < steps.count, let app, let session = app.currentSession else { return }
+        guard index < steps.count, let app else { return }
+        let session = app.currentSession
         let step = steps[index]
         index += 1
         var delay = 0.03
@@ -136,14 +145,14 @@ final class Automation {
         }
         func mouse(_ kind: MouseKind, _ p: CGPoint, count: Int = 1, button: Int = 0) {
             let delta = kind == .move ? (step["delta"] as? [Double]) ?? [] : []
-            session.send(.mouse(MouseEvent(kind: kind, button: button, x: p.x, y: p.y, clickCount: count,
+            session?.send(.mouse(MouseEvent(kind: kind, button: button, x: p.x, y: p.y, clickCount: count,
                                            flags: UInt64((step["flags"] as? Int) ?? 0),
                                            dx: delta.count == 2 ? delta[0] : 0, dy: delta.count == 2 ? delta[1] : 0,
                                            pressure: kind == .down || kind == .drag ? 1 : 0, time: uptime())))
         }
         func key(_ code: UInt16, flags: UInt64) {
             for down in [true, false] {
-                session.send(.key(KeyEvent(keyCode: code, down: down, modifier: false, flags: flags,
+                session?.send(.key(KeyEvent(keyCode: code, down: down, modifier: false, flags: flags,
                                            isRepeat: false, keyboardType: 0, time: uptime())))
             }
         }
@@ -192,7 +201,7 @@ final class Automation {
             local(.leftMouseUp, "localUp")
         } else if let frame = step["place"] as? [Double], frame.count == 4, let name = step["in"] as? String {
             if let window = app.mirrorWindow(matching: name) {
-                session.send(.place(windowID: window.remoteID,
+                session?.send(.place(windowID: window.remoteID,
                                     frame: StageRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])))
             } else {
                 Log.error("automation: no mirrored window matches \(name)")
@@ -279,7 +288,7 @@ final class Automation {
                     event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum))
                 }
                 if let data = event.data as Data? {
-                    session.send(.raw(RawEvent(data: data, x: p.x, y: p.y, time: uptime())))
+                    session?.send(.raw(RawEvent(data: data, x: p.x, y: p.y, time: uptime())))
                 }
             }
         } else if let path = step["replay"] as? String {
@@ -303,7 +312,7 @@ final class Automation {
                 first = first ?? recorded
                 count += 1
                 DispatchQueue.main.asyncAfter(deadline: .now() + offset) {
-                    session.send(.raw(RawEvent(data: out, x: p.x, y: p.y, time: uptime())))
+                    session?.send(.raw(RawEvent(data: out, x: p.x, y: p.y, time: uptime())))
                 }
                 delay = max(delay, offset + 0.05)
             }
@@ -321,19 +330,19 @@ final class Automation {
                 event.setDoubleValueField(CGEventField(rawValue: 113)!, value: step["value"] as? Double ?? 0)
                 event.setIntegerValueField(CGEventField(rawValue: 132)!, value: Int64(step["phase"] as? Int ?? 0))
                 if let data = event.data as Data? {
-                    session.send(.raw(RawEvent(data: data, x: p.x, y: p.y, time: uptime())))
+                    session?.send(.raw(RawEvent(data: data, x: p.x, y: p.y, time: uptime())))
                 }
             }
         } else if step["menus"] != nil {
-            session.send(.requestMenus)
+            session?.send(.requestMenus)
         } else if let titles = step["menu"] as? [String] {
             if !app.chooseMenu(titles: titles) {
                 Log.error("automation: no menu item \(titles)")
             }
         } else if let text = step["clipboard"] as? String {
-            session.send(.clipboard(ClipboardContent(items: [NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)])))
+            session?.send(.clipboard(ClipboardContent(items: [NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)])))
         } else if let id = step["inputSource"] as? String {
-            session.send(.inputSource(id: id))
+            session?.send(.inputSource(id: id))
         } else if let name = step["dump"] as? String {
             app.dump(name: name)
         } else if let name = step["windowShot"] as? String, let window = step["in"] as? String {
@@ -344,8 +353,29 @@ final class Automation {
             app.snapshotPicker(named: name)
         } else if let name = step["pickerShot"] as? String {
             app.shootPicker(named: name)
-        } else if let title = step["setting"] as? String {
-            app.performSetting(titled: title)
+        } else if step["disconnect"] != nil {
+            app.disconnect()
+        } else if let name = step["settingsShot"] as? String {
+            app.shootSettings(named: name)
+        } else if step["settings"] != nil {
+            app.showSettings()
+        } else if let side = step["pointerAt"] as? String {
+            // As if the pointer had come onto this Mac at that edge and
+            // rested there: the host is told it arrived, and soon that it
+            // left.
+            if let edge = ScreenEdge(rawValue: side), let point = app.crossings.edgePoint(edge) {
+                app.crossings.moved(to: point)
+            } else {
+                Log.error("automation: no \(side) edge")
+            }
+        } else if step["sharingShown"] != nil {
+            // For a picture: the Settings window as on a Mac that shares,
+            // without turning sharing on (which would start this copy's
+            // Ferry Host next to the real one).
+            app.settings.canShare = true
+            app.settings.sharing = true
+        } else if let name = step["switch"] as? String, let which = SettingsModel.Switch(rawValue: name) {
+            app.setSetting(which, step["on"] as? Bool ?? true)
         } else if let style = step["listStyle"] as? String {
             app.picker.listStyle = PickerModel.ListStyle(rawValue: style) ?? .grid
         } else if let on = step["microphone"] as? Bool {

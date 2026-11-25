@@ -51,11 +51,23 @@ public struct Hello: Codable {
     /// The client's interface language ("zh", "en"), for the notices the
     /// host words for it. Absent from older clients: the host's own then.
     public var language: String?
+    /// True when the client pulls the windows the host hands over
+    /// (`HostMessage.handOver`). Not a new protocol version, which would
+    /// lock this client out of every older host: a client without it is
+    /// simply never sent one.
+    public var handOver: Bool?
+    /// The UUIDs of the client's displays, for the host to find in Universal
+    /// Control's arrangement which of them meets which of its own. Sent
+    /// along with `handOver`.
+    public var displays: [String]?
 
-    public init(version: Int, clientName: String, language: String? = Language.code) {
+    public init(version: Int, clientName: String, language: String? = Language.code, handOver: Bool? = nil,
+                displays: [String]? = nil) {
         self.version = version
         self.clientName = clientName
         self.language = language
+        self.handOver = handOver
+        self.displays = displays
     }
 }
 
@@ -272,6 +284,10 @@ public enum ClientMessage: Codable {
     /// as `desktop`.
     case watchDesktop
     case ping(id: UInt32, clientTime: Double)
+    /// The pointer left or came onto this Mac at a left or right edge, for
+    /// the host to learn which side this Mac is on. Sent only to a host
+    /// whose `Welcome.handOver` is true.
+    case crossing(PointerCrossing)
 }
 
 // MARK: - Host → client
@@ -290,9 +306,12 @@ public struct Welcome: Codable {
     public var appIcons: Bool?
     /// True when the host answers `watchDesktop`.
     public var desktop: Bool?
+    /// True when the host hands windows over and learns from `crossing`
+    /// which side the client is on.
+    public var handOver: Bool?
 
     public init(version: Int, hostName: String, screenRecording: Bool, accessibility: Bool,
-                tailscaleAddress: String? = nil, appIcons: Bool? = nil, desktop: Bool? = nil) {
+                tailscaleAddress: String? = nil, appIcons: Bool? = nil, desktop: Bool? = nil, handOver: Bool? = nil) {
         self.version = version
         self.hostName = hostName
         self.screenRecording = screenRecording
@@ -300,6 +319,7 @@ public struct Welcome: Codable {
         self.tailscaleAddress = tailscaleAddress
         self.appIcons = appIcons
         self.desktop = desktop
+        self.handOver = handOver
     }
 }
 
@@ -643,6 +663,10 @@ public enum HostMessage: Codable {
     /// so that the client does not come straight back and take the Mac from
     /// whoever has it now. Sent to clients of protocol 4 and later.
     case goodbye(Farewell)
+    /// The user pushed a window against the edge of the host's screen that
+    /// faces the client: pull it and put it against the matching edge. Sent
+    /// only to clients whose `Hello.handOver` is true.
+    case handOver(HandOver)
 }
 
 public enum Farewell: String, Codable {

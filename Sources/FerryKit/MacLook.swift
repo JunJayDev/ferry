@@ -155,10 +155,52 @@ public extension View {
             .shadow(color: .black.opacity(0.05), radius: 3, y: 1)
     }
 
+    /// Scroll bars that float over the content and fade, as with a trackpad,
+    /// also when a mouse makes the system give them a lane of their own,
+    /// which narrows the content beside fixed parts above it (the owner,
+    /// 2026-11-26). Put it inside the scroll view.
+    func overlayScrollers() -> some View {
+        background(OverlayScrollers())
+    }
+
     /// The ground of a window, under the title bar too.
     func windowGround() -> some View {
         background(MacLook.ground, ignoresSafeAreaEdges: .all)
             .tint(MacLook.action)
+    }
+}
+
+private struct OverlayScrollers: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    final class Probe: NSView {
+        private var observer: NSObjectProtocol?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+            if observer == nil {
+                // AppKit puts the system's style back on every scroll view
+                // when a mouse comes or goes.
+                observer = NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification,
+                                                                  object: nil, queue: .main) { [weak self] _ in
+                    DispatchQueue.main.async { self?.apply() }
+                }
+            }
+        }
+
+        override func layout() {
+            super.layout()
+            apply()
+        }
+
+        private func apply() {
+            guard let scrollView = enclosingScrollView, scrollView.scrollerStyle != .overlay else { return }
+            scrollView.scrollerStyle = .overlay
+        }
+
+        deinit { observer.map(NotificationCenter.default.removeObserver) }
     }
 }
 

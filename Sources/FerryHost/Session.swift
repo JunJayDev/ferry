@@ -16,6 +16,13 @@ final class Session {
     private let windowQueue = DispatchQueue(label: "ferry.windows", qos: .userInitiated)
     private(set) var clientName: String?
     private var clientVersion = 0
+    /// The client pulls the windows handed over to it (`Hello.handOver`).
+    private(set) var takesHandOver = false
+    /// The client's displays' UUIDs (`Hello.displays`).
+    private(set) var clientDisplays: [String] = []
+    /// Windows handed over and not pulled yet: where each was before it was
+    /// dragged to the edge. Main queue.
+    private var handOverHomes: [UInt32: CGRect] = [:]
     /// The client's interface language; the notices below are worded in it.
     private var clientChinese = Language.chinese
     private var ended = false
@@ -75,6 +82,8 @@ final class Session {
     var onHello: ((Hello) -> Void)?
     var onEnded: (() -> Void)?
     var onChange: (() -> Void)?
+    /// The pointer left or came onto the client at one of its edges.
+    var onCrossing: ((PointerCrossing) -> Void)?
 
     init(connection: NWConnection, microphone: VirtualMicrophone) {
         self.connection = FerryConnection(connection, queue: queue)
@@ -378,6 +387,11 @@ final class Session {
             }
         case .ping(let id, let clientTime):
             connection.send(HostMessage.pong(id: id, clientTime: clientTime, hostTime: uptime()))
+        case .crossing(let crossing):
+            DispatchQueue.main.async {
+                guard !self.ended else { return }
+                self.onCrossing?(crossing)
+            }
         }
     }
 
@@ -391,6 +405,7 @@ final class Session {
     private func pull(_ id: UInt32, focus: Bool, screen: ScreenInfo, frame: CGRect?) {
         guard !ended else { return }
         pullsInFlight += 1
+        let home = handOverHomes.removeValue(forKey: id)
         withStage(for: screen) { active in
             guard let active else {
                 self.pullsInFlight -= 1
@@ -399,7 +414,7 @@ final class Session {
             }
             self.windowQueue.async {
                 do {
-                    try active.director.pull(id, focus: focus, frame: frame)
+                    try active.director.pull(id, focus: focus, frame: frame, home: home)
                     self.connection.send(HostMessage.pulled(windowID: id, ok: true, message: nil))
                 } catch {
                     Log.error("session: pull \(id) failed: \(error)")
@@ -436,6 +451,8 @@ final class Session {
         guard !ended else { return }
         clientName = hello.clientName
         clientVersion = hello.version
+        takesHandOver = hello.handOver == true
+        clientDisplays = hello.displays ?? []
         if let language = hello.language { clientChinese = language == "zh" }
         onChange?()
         // An older client is served as before: nothing it sends or expects
@@ -456,7 +473,7 @@ final class Session {
             hostName: Host.current().localizedName ?? "Mac",
             screenRecording: Permissions.screenRecording,
             accessibility: Permissions.accessibility,
-            tailscaleAddress: RemoteAccess.tailscaleAddress, appIcons: true, desktop: true)))
+            tailscaleAddress: RemoteAccess.tailscaleAddress, appIcons: true, desktop: true, handOver: true)))
         // An older client would not understand it.
         guard hello.version >= Ferry.microphoneVersion else { return }
         let state = microphone.facts.state
@@ -492,6 +509,14 @@ final class Session {
         desktopSent = desktop
         Log.info("session: desktop \(desktop.box.cgRect), own displays \(desktop.own.cgRect)")
         connection.send(HostMessage.desktop(desktop))
+    }
+
+    /// Main queue. The user pushed a window against the edge that faces the
+    /// client; `home` is where it was before the drag.
+    func handOver(_ over: HandOver, home: CGRect) {
+        guard !ended, takesHandOver else { return }
+        handOverHomes[over.windowID] = home
+        connection.send(HostMessage.handOver(over))
     }
 
     /// Main queue. The virtual microphone changed.

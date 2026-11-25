@@ -1,0 +1,15 @@
+[
+  {"wait": 2},
+  {"pointerAt": "left"},
+  {"wait": 4.5},
+  {"dump": "first"},
+  {"wait": 4.5},
+  {"dump": "second"},
+  {"settings": true},
+  {"wait": 0.8},
+  {"sharingShown": true},
+  {"wait": 1},
+  {"settingsShot": "settings"},
+  {"wait": 2},
+  {"quit": true}
+]

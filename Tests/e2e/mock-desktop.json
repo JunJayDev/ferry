@@ -1,7 +1,0 @@
-[
-  {"wait": 2.5},
-  {"pull": "购物清单", "quiet": true},
-  {"wait": 4.5},
-  {"dump": "with-stage"},
-  {"quit": true}
-]

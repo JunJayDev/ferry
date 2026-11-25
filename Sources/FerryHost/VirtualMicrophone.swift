@@ -158,7 +158,7 @@ final class VirtualMicrophone {
             } else {
                 line = L("麦克风：\(device.name)，不是默认输入", "Microphone: \(device.name), not the default input")
                 help = L("只有选了 \(device.name) 的 App 才听得到连过来的 Mac 的麦克风。设为默认输入后，所有 App 都默认用它。", "Only apps set to \(device.name) hear the connected Mac's microphone. As the default input, it's what every app uses unless set otherwise.")
-                button = L("把 \(device.name) 设为默认输入", "Make \(device.name) the Default Input")
+                button = L("将 \(device.name) 设为默认输入", "Use \(device.name) as Default Input")
             }
         }
     }

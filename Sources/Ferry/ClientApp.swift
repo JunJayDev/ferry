@@ -41,9 +41,6 @@ struct Options {
     /// Behave as if the system had refused the microphone, without asking
     /// it. For looking at what Ferry then says.
     var micDenied = false
-    /// The command to run when the host's desktop changes shape, in place
-    /// of the stored one. See `DesktopCommand`.
-    var desktopCommand: String?
     /// After this many seconds, write the dump `picker` and a picture of the
     /// window list into the `--dump` directory, and quit. For looking at
     /// the list before any host is chosen.
@@ -73,7 +70,6 @@ struct Options {
             case "--port": port = value().flatMap(UInt16.init)
             case "--quiet": quiet = true
             case "--mic-denied": micDenied = true
-            case "--desktop-command": desktopCommand = value()
             case "--picker-shot": pickerShot = value().flatMap(Double.init)
             case "--picker-script": pickerScript = value()
             default: break
@@ -107,8 +103,6 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
     private let dockTiles = DockTiles()
     /// Whether the connected host sends app icons in the Dock's size.
     private var hostSendsAppIcons = false
-    /// The user's command for when the host's desktop changes shape.
-    private lazy var desktopCommand = DesktopCommand(override: options.desktopCommand, scripted: options.script != nil)
     private lazy var audio = AudioPlayer(muted: options.mute, volume: options.volume)
     private lazy var microphone: MicrophoneSender = {
         // `defaults write com.whyeung.ferry microphoneVoiceProcessing -bool false`
@@ -123,20 +117,18 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
     /// What the connected host says about its virtual microphone; nil while
     /// not connected, or connected to a host that does not say.
     private var hostMicrophone: MicrophoneState?
-    private let microphoneItem = NSMenuItem(title: L("把这台 Mac 的麦克风给对方的 App 用", "Share This Mac's Microphone with the Other Mac"), action: nil, keyEquivalent: "")
-    private let microphoneHelpItem = NSMenuItem(title: L("对方 Mac 没有虚拟麦克风…", "No Virtual Microphone on the Other Mac…"), action: nil, keyEquivalent: "")
-    /// Sharing this Mac's windows: Ferry Host inside Ferry, as its login item.
-    private let sharingItem = NSMenuItem(title: L("共享这台 Mac 的窗口", "Share This Mac's Windows"), action: nil, keyEquivalent: "")
+    /// The Settings window (⌘, and the gear in the window list).
+    let settings = SettingsModel()
+    private lazy var settingsWindow = SettingsWindowController(model: settings)
+    /// Rereads whether Ferry Host has its permissions while the list shows.
+    private var sharingTimer: Timer?
     /// What went wrong the last time sharing was switched.
     private var sharingFailure: String?
     /// Automatic updates; only release builds have a feed.
     private let updates = Updates()
     private lazy var updateItem = updates.menuItem()
-    /// The app menu's settings, in groups, which the gear in the window list
-    /// shows too; the ones that are on or off are in `settingToggles`.
-    private var settingItems: [[NSMenuItem]] = []
-    private var settingToggles: Set<ObjectIdentifier> = []
     private var statusWatch: AnyCancellable?
+    private var titleWatch: AnyCancellable?
     private var updateTest: ClientUpdateTest?
     private var pickerTest: PickerTest?
     /// When the window list last asked the host for pictures of its windows.
@@ -188,6 +180,7 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             self.picker.address = host.address
             self.connect(pairIfNeeded: true)
         }
+        picker.onDisconnect = { [weak self] in self?.disconnect() }
         picker.onPair = { [weak self] address in
             guard let self else { return }
             self.address = address.trimmingCharacters(in: .whitespaces)
@@ -213,6 +206,7 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         }
         picker.onOpenWebsite = { NSWorkspace.shared.open($0) }
         picker.onShare = { [weak self] on in self?.setSharing(on) }
+        picker.onOpenHostSetup = { Sharing.showHostSetup() }
         if let file = options.pickerScript {
             // Before anything can reach the network.
             pickerTest = PickerTest(file: file, model: picker, app: self)
@@ -278,7 +272,6 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         pairing?.cancel()
         session?.disconnect()
         dockTiles.shutDown()
-        desktopCommand.quit()
         Log.flush()
     }
 
@@ -317,6 +310,38 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         }
     }
 
+    /// The user leaves the connected Mac: its windows go back, and the list
+    /// of Macs comes up. Not connected again by itself, now or at the next
+    /// launch, until a Mac is chosen.
+    func disconnect() {
+        Log.info("app: disconnecting from \(address)")
+        reconnectTimer?.invalidate()
+        refreshTimer?.invalidate()
+        stopPairing()
+        connectAttempt += 1
+        let ended = session
+        session = nil
+        ended?.disconnect()
+        crossings.stop()
+        manager?.closeAll()
+        manager = nil
+        pulled.removeAll()
+        showControlling(false)
+        dockTiles.show([], icons: picker.icons)
+        setHostMicrophone(nil)
+        failuresInARow = 0
+        retrying = false
+        picker.notice = nil
+        picker.windows = []
+        picker.previews = [:]
+        picker.hostName = ""
+        address = ""
+        picker.address = ""
+        picker.status = .choosing
+        refreshHosts()
+        showPicker()
+    }
+
     private func open(pairIfNeeded: Bool) {
         guard let key = directory.key(for: address) else {
             session = nil
@@ -325,7 +350,8 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             return
         }
 
-        let hello = Hello(version: Ferry.protocolVersion, clientName: DeviceIdentity.localName)
+        let hello = Hello(version: Ferry.protocolVersion, clientName: DeviceIdentity.localName, handOver: true,
+                          displays: UniversalControl.displayUUIDs())
         let session = RemoteSession(host: address, port: port)
         self.session = session
         microphone.attach(session)
@@ -339,10 +365,18 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
                 self.failuresInARow = 0
                 self.retrying = false
                 self.hostSendsAppIcons = welcome.appIcons == true
-                self.desktopCommand.hostName = welcome.hostName
-                if welcome.desktop == true, self.desktopCommand.isSet { session.send(.watchDesktop) }
                 self.picker.hostName = welcome.hostName
                 self.picker.status = .ready
+                // The host learns from the pointer's crossings which side of
+                // it this Mac is on.
+                if welcome.handOver == true {
+                    self.crossings.onCrossing = { [weak session] crossing in
+                        session?.sendCrossing(crossing.kind, edge: crossing.edge, time: crossing.time)
+                    }
+                    self.crossings.start()
+                } else {
+                    self.crossings.stop()
+                }
                 self.warnIfRelayed(session)
                 // For the footer's note on reaching this host from elsewhere.
                 self.directory.refreshTailscale()
@@ -358,8 +392,11 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
                 }
             case .failed(let reason):
                 let wasFailing = self.retrying
-                self.desktopCommand.sessionEnded()
+                self.crossings.stop()
+                self.picker.failureCanPair = !(session.problem == .turnedAway && session.refusal != nil)
                 if self.picker.status != .failed(reason) { self.picker.status = .failed(reason) }
+                // Said once, as the reason, not again in the footer.
+                if self.picker.notice == reason { self.picker.notice = nil }
                 self.setHostMicrophone(nil)
                 self.refreshTimer?.invalidate()
                 self.manager?.closeAll()
@@ -407,6 +444,8 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             let screen = self.stageScreen ?? NSScreen.main ?? NSScreen.screens[0]
             self.manager = MirrorManager(session: session, stage: stage, screen: screen)
             self.manager?.pointerIsScripted = self.options.script != nil
+            self.manager?.comeForward = self.handedOver
+            self.handedOver = []
             // The last window has gone back or was closed: offer the list again.
             self.manager?.onEmpty = { [weak self] in self?.showPicker() }
             self.manager?.onSendBack = { [weak self] id in self?.release(windowID: id) }
@@ -437,10 +476,6 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             self.picker.previews[preview.windowID] = image
         }
         session.onAppIcon = { [weak self] icon in self?.dockTiles.setIcon(icon.png, for: icon.pid) }
-        session.onDesktop = { [weak self, weak session] desktop in
-            guard let self, let session, self.session === session else { return }
-            self.desktopCommand.heard(desktop)
-        }
         session.onPulled = { [weak self] id, ok, message in
             guard let self else { return }
             self.picker.pulling = nil
@@ -452,6 +487,10 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
                 self.picker.notice = message ?? L("无法将该窗口移到这台 Mac。", "Could not bring the window to this Mac.")
             }
             session.send(.listWindows)
+        }
+        session.onHandOver = { [weak self, weak session] over in
+            guard let self, let session, self.session === session else { return }
+            self.receive(over)
         }
         session.onGeometry = { [weak self] geometry in self?.manager?.receive(geometry) }
         session.onPicture = { [weak self] buffer, header in self?.manager?.present(buffer, header) }
@@ -587,10 +626,66 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             stageScreen = pickerWindow?.screen ?? NSScreen.main ?? NSScreen.screens[0]
         }
         guard let screen = stageScreen else { return }
+        session?.send(.pull(windowID: window.id, focus: focus, screen: Self.screenInfo(screen)))
+    }
+
+    private static func screenInfo(_ screen: NSScreen) -> ScreenInfo {
         let visible = screen.visibleFrame
-        session?.send(.pull(windowID: window.id, focus: focus, screen: ScreenInfo(
-            visibleWidth: visible.width, visibleHeight: visible.height, scale: screen.backingScaleFactor,
-            refreshRate: Double(screen.maximumFramesPerSecond))))
+        return ScreenInfo(visibleWidth: visible.width, visibleHeight: visible.height, scale: screen.backingScaleFactor,
+                          refreshRate: Double(screen.maximumFramesPerSecond))
+    }
+
+    /// Where the pointer leaves and arrives, for the host.
+    let crossings = CrossingWatcher()
+
+    /// Handed over, not yet on screen here: they come in front of every app.
+    private var handedOver: Set<UInt32> = []
+
+    /// The user pushed a window against the other Mac's edge that faces this
+    /// one: it comes in at this Mac's matching edge, where the pointer held
+    /// it, on the screen at that side.
+    private func receive(_ over: HandOver) {
+        if let mirrored = manager?.window(id: over.windowID) {
+            if mirrored.isMiniaturized { mirrored.deminiaturize(nil) }
+            mirrored.orderFrontRegardless()
+            return
+        }
+        if manager == nil {
+            stageScreen = over.display.flatMap(Self.screen(uuid:)) ?? Self.screen(at: over.edge)
+        }
+        guard let screen = stageScreen else { return }
+        // Frames in `pull` count from the stage's top-left corner, above its
+        // menu bar. Before there is a stage its menu bar's height is not
+        // known: this screen's own is the best guess, and a window for the
+        // bottom edge is asked for past it, which the host brings back to
+        // the very bottom.
+        var below = manager?.mapping.stageVisible.origin
+            ?? CGPoint(x: 0, y: screen.frame.maxY - screen.visibleFrame.maxY)
+        if manager == nil, over.edge == .bottom { below.y += 10_000 }
+        let frame = over.frame(in: screen.visibleFrame.size).offsetBy(dx: below.x, dy: below.y)
+        Log.info("app: \(over.windowID) handed over at the \(over.edge.rawValue) edge, to \(frame)")
+        if let manager { manager.comeForward.insert(over.windowID) } else { handedOver.insert(over.windowID) }
+        picker.pulling = over.windowID
+        session?.send(.pull(windowID: over.windowID, focus: true, screen: Self.screenInfo(screen), frame: StageRect(frame)))
+    }
+
+    /// The screen whose display has this UUID (Universal Control's names).
+    private static func screen(uuid: String) -> NSScreen? {
+        NSScreen.screens.first { screen in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
+            return UniversalControl.uuid(of: number.uint32Value) == uuid.uppercased()
+        }
+    }
+
+    /// The screen farthest out on one side.
+    private static func screen(at edge: ScreenEdge) -> NSScreen? {
+        let screens = NSScreen.screens
+        switch edge {
+        case .left: return screens.min { $0.frame.minX < $1.frame.minX }
+        case .right: return screens.max { $0.frame.maxX < $1.frame.maxX }
+        case .top: return screens.max { $0.frame.maxY < $1.frame.maxY }
+        case .bottom: return screens.min { $0.frame.minY < $1.frame.minY }
+        }
     }
 
     // MARK: Windows and menus
@@ -619,19 +714,29 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             let hosting = NSHostingView(rootView: PickerView(model: picker))
             // The list's title, its count and its buttons go into the row of
             // the window's three buttons.
-            hosting.sceneBridgingOptions = [.title, .toolbars]
+            hosting.sceneBridgingOptions = [.toolbars]
             window.contentView = hosting
             window.toolbarStyle = .unified
+            // The name is drawn by the list as a menu to switch Macs; the
+            // window keeps it for Mission Control and the Window menu.
+            window.titleVisibility = .hidden
             window.center()
             // A test's window always has the size it is made with.
             if !options.quiet { window.setFrameAutosaveName("FerryPicker") }
             pickerWindow = window
             // That row has buttons only while connected; the other screens
             // have nothing there, not even the title (PickerView).
-            statusWatch = picker.$status.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak window] status in
-                window?.toolbar?.isVisible = status == .ready
+            statusWatch = picker.$status.removeDuplicates().receive(on: DispatchQueue.main).sink { status in
                 Log.info("list: \(status)")
             }
+            titleWatch = picker.$hostName.combineLatest(picker.$status, picker.$windows)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak window] name, status, windows in
+                    guard let window else { return }
+                    let connected = status == .ready && !name.isEmpty
+                    window.title = connected ? name : "Ferry"
+                    window.subtitle = connected ? PickerView.windowCount(windows.count) : ""
+                }
         }
         refreshSettings()
         session?.send(.listWindows)
@@ -652,14 +757,10 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         release(windowID: UInt32(sender.tag))
     }
 
-    @objc private func toggleSound(_ sender: NSMenuItem) {
-        playSound.toggle()
-        sender.state = playSound ? .on : .off
+    private func setPlaySound(_ on: Bool) {
+        playSound = on
         session?.send(.audio(enabled: playSound || options.mute))
-    }
-
-    @objc private func toggleMicrophone() {
-        setShareMicrophone(!shareMicrophone)
+        refreshSettings()
     }
 
     /// What the menu item does; also for tests.
@@ -699,62 +800,72 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             if pickerWindow == nil { showPicker() } else { pickerWindow?.orderFront(nil) }
         }
         picker.microphone = note
-        refreshMicrophoneMenu()
+        refreshMicrophoneSettings()
     }
 
-    private func refreshMicrophoneMenu() {
-        microphoneItem.state = shareMicrophone ? .on : .off
-        let apps = (hostMicrophone?.recording ?? []).map { L("「\($0)」", "“\($0)”") }.joined(separator: L("、", ", "))
-        var subtitle: String?
-        if let host = hostMicrophone, host.device == nil {
-            subtitle = L("对方 Mac 没有虚拟麦克风", "The other Mac has no virtual microphone")
-        } else if !shareMicrophone {
-            subtitle = nil
-        } else {
+    /// The microphone's switch in Settings and what it is doing now.
+    private func refreshMicrophoneSettings() {
+        let apps = (hostMicrophone?.recording ?? []).map { L("“\($0)”", "“\($0)”") }.joined(separator: L("、", ", "))
+        let noDevice = hostMicrophone.map { $0.device == nil } ?? false
+        var status: String?
+        if noDevice {
+            status = L("另一台 Mac 上未安装虚拟麦克风，该 Mac 上的 App 无法接收声音。", "The other Mac doesn’t have a virtual microphone, so its apps can’t receive audio.")
+        } else if shareMicrophone {
             switch microphone.status {
-            case .sending: subtitle = L("\(apps)正在用", "In use by \(apps)")
-            case .denied: subtitle = L("Ferry 没有麦克风权限", "Ferry isn't allowed to use the microphone")
-            case .asking: subtitle = L("正在请求麦克风权限", "Asking for microphone access")
-            case .failed(let text): subtitle = text
-            case .closed: subtitle = nil
+            case .sending: status = L("\(apps) 正在使用麦克风", "Microphone in use by \(apps)")
+            case .denied: status = L("Ferry 没有使用此 Mac 麦克风的权限。", "Ferry doesn’t have permission to use this Mac’s microphone.")
+            case .asking: status = L("正在请求麦克风权限…", "Requesting microphone access…")
+            case .failed(let text): status = text
+            case .closed: status = nil
             }
         }
-        microphoneItem.subtitle = subtitle
-        microphoneHelpItem.isHidden = !(hostMicrophone.map { $0.device == nil } ?? false)
+        settings.shareMicrophone = shareMicrophone
+        settings.microphoneStatus = status
+        settings.microphoneNeedsHelp = noDevice
         refreshSettings()
     }
 
-    /// What the gear in the window list shows: the app menu's settings as
-    /// they are now.
+    /// The switches in Settings as they are now.
     private func refreshSettings() {
-        var id = 0
-        picker.settings = settingItems.map { group in
-            group.compactMap { item in
-                defer { id += 1 }
-                let enabled = item.action != nil && ((item.target as? NSMenuItemValidation)?.validateMenuItem(item) ?? true)
-                guard !item.isHidden else { return nil }
-                return PickerModel.Setting(id: id, title: item.title, subtitle: item.subtitle,
-                                           on: settingToggles.contains(ObjectIdentifier(item)) ? item.state == .on : nil,
-                                           enabled: enabled)
-            }
-        }
+        settings.closeSendsBack = MirrorManager.closeSendsBack
+        settings.dockTiles = DockTiles.enabled
+        settings.playSound = playSound
+        settings.hasUpdates = updateItem.action != nil
     }
 
-    /// For tests: a click on the first setting whose title has this text.
-    func performSetting(titled text: String) {
-        guard let setting = picker.settings.joined().first(where: { $0.title.contains(text) }) else {
-            Log.error("automation: no setting titled \(text)")
-            return
+    /// What a switch in Settings does; also for tests.
+    func setSetting(_ which: SettingsModel.Switch, _ on: Bool) {
+        switch which {
+        case .closeSendsBack: MirrorManager.closeSendsBack = on
+        case .dockTiles:
+            DockTiles.enabled = on
+            dockTiles.show(manager?.apps ?? [], icons: picker.icons)
+        case .sound: setPlaySound(on)
+        case .microphone: setShareMicrophone(on)
+        case .sharing: setSharing(on)
+        case .handOver:
+            Sharing.handOverEnabled = on
+            settings.handOver = Sharing.handOverEnabled
         }
-        performSetting(setting.id)
-    }
-
-    /// A click on a setting under the gear: what its menu item does.
-    private func performSetting(_ id: Int) {
-        let items = settingItems.flatMap { $0 }
-        guard items.indices.contains(id), let action = items[id].action else { return }
-        NSApp.sendAction(action, to: items[id].target, from: items[id])
         refreshSettings()
+    }
+
+    /// Settings: one window, brought forward.
+    @objc func showSettings() {
+        refreshSharing()
+        refreshMicrophoneSettings()
+        settingsWindow.show()
+    }
+
+    /// For tests.
+    var settingsWindowShown: NSWindow? { settingsWindow.shownWindow }
+
+    /// For tests: a picture of the Settings window, to --dump as name.png.
+    func shootSettings(named name: String) {
+        guard let directory = options.dumpDirectory, let window = settingsWindowShown else {
+            return Log.error("shot: no Settings window")
+        }
+        WindowShot.write(window, to: directory.appendingPathComponent("\(name).png"))
     }
 
     /// What the other Mac needs before its apps can hear this one.
@@ -763,7 +874,7 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         guard let window = pickerWindow else { return }
         let alert = NSAlert()
         alert.messageText = L("让对方 Mac 上的 App 用这台 Mac 的麦克风", "Let apps on the other Mac use this Mac's microphone")
-        alert.informativeText = L("对方 Mac 上要有一个虚拟麦克风：Ferry 把这台 Mac 的麦克风送进去，那边的 App 从它录音。\n\n在对方 Mac 上安装免费的 BlackHole（2 声道版），再在那台 Mac 的「系统设置 → 声音 → 输入」里选它，或者点 Ferry Host 菜单里的「设为默认输入」。", "The other Mac needs a virtual microphone: Ferry plays this Mac's microphone into it, and the apps there record from it.\n\nInstall the free BlackHole (2ch) on the other Mac, then choose it in System Settings → Sound → Input on that Mac, or make it the default input from Ferry Host's menu.")
+        alert.informativeText = L("对方 Mac 上要有一个虚拟麦克风：Ferry 把这台 Mac 的麦克风送进去，那边的 App 从它录音。\n\n在对方 Mac 上安装免费的 BlackHole（2 声道版），再在那台 Mac 的「系统设置 → 声音 → 输入」里选它，或者在那台 Mac 菜单栏的 Ferry Host 菜单里选「将 BlackHole 2ch 设为默认输入」。", "The other Mac needs a virtual microphone: Ferry plays this Mac's microphone into it, and the apps there record from it.\n\nInstall the free BlackHole (2ch) on the other Mac, then choose it in System Settings → Sound → Input on that Mac, or make it the default input from Ferry Host's menu.")
         alert.addButton(withTitle: L("打开 BlackHole 网站", "Open BlackHole Website"))
         alert.addButton(withTitle: L("好", "OK"))
         // A sheet, not a modal alert: pictures keep arriving on the main queue.
@@ -782,10 +893,6 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         session?.send(.listWindows)
     }
 
-    @objc private func toggleSharing() {
-        setSharing(!Sharing.isOn)
-    }
-
     private func setSharing(_ on: Bool) {
         sharingFailure = nil
         Sharing.set(on) { [weak self] failure in
@@ -800,36 +907,50 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
     /// or System Settings may have changed it.
     private func refreshSharing() {
         let on = Sharing.isOn
-        sharingItem.isHidden = !Sharing.isAvailable
-        sharingItem.state = on ? .on : .off
-        sharingItem.subtitle = sharingFailure
-            ?? (Sharing.needsApproval ? L("需要在“系统设置”的“登录项”中允许", "Needs approval in System Settings → Login Items") : nil)
         picker.canShare = Sharing.isAvailable
         picker.sharing = on
+        let ready = on ? Sharing.hostReady : nil
+        if picker.sharingReady != ready { picker.sharingReady = ready }
+        settings.canShare = Sharing.isAvailable
+        settings.sharing = on
+        if let failure = sharingFailure {
+            settings.sharingStatus = failure
+        } else if Sharing.needsApproval {
+            settings.sharingStatus = L("需要在“系统设置”的“登录项”中允许。", "Requires approval in Login Items in System Settings.")
+        } else if on {
+            settings.sharingStatus = ready == true ? L("已就绪", "Ready")
+                : L("Ferry Host 缺少所需权限，其他 Mac 暂时无法使用此 Mac 的窗口。", "Ferry Host is missing required permissions. Other Macs can’t use this Mac’s windows yet.")
+        } else {
+            settings.sharingStatus = nil
+        }
+        settings.sharingReady = on && ready == true && sharingFailure == nil
+        settings.handOver = Sharing.handOverEnabled
         refreshSettings()
+        // While sharing is on and its permissions are missing, the list
+        // follows Ferry Host's setup as the permissions are allowed.
+        if on && ready != true {
+            if sharingTimer == nil {
+                sharingTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+                    guard let self, self.pickerWindow?.isVisible == true || self.settingsWindowShown != nil else { return }
+                    self.refreshSharing()
+                }
+            }
+        } else {
+            sharingTimer?.invalidate()
+            sharingTimer = nil
+        }
+    }
+
+    @objc private func openHostSetup() {
+        Sharing.showHostSetup()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         refreshSharing()
     }
 
-    @objc private func toggleCloseSendsBack() {
-        MirrorManager.closeSendsBack.toggle()
-    }
-
-    @objc private func toggleDockTiles() {
-        DockTiles.enabled.toggle()
-        dockTiles.show(manager?.apps ?? [], icons: picker.icons)
-    }
-
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(sendBack) { return NSApp.keyWindow is MirrorWindow }
-        if item.action == #selector(toggleCloseSendsBack) {
-            item.state = MirrorManager.closeSendsBack ? .on : .off
-        }
-        if item.action == #selector(toggleDockTiles) {
-            item.state = DockTiles.enabled ? .on : .off
-        }
         return true
     }
 
@@ -858,37 +979,21 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         appMenu.addItem(withTitle: L("关于 Ferry", "About Ferry"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(updateItem)
         appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: L("设置…", "Settings…"), action: #selector(showSettings), keyEquivalent: ",").target = self
+        appMenu.addItem(.separator())
         // These two live in the app menu because it is the one menu that stays
         // when a remote app's menus take over the menu bar.
         let list = appMenu.addItem(withTitle: L("对方 Mac 的窗口…", "Window List…"), action: #selector(showPicker), keyEquivalent: "")
         list.target = self
         let back = appMenu.addItem(withTitle: L("把当前窗口送回对方 Mac", "Send This Window Back"), action: #selector(sendBack), keyEquivalent: "")
         back.target = self
-        let red = appMenu.addItem(withTitle: L("点红色按钮时送回窗口，不关闭它", "Red Button Sends Windows Back Instead of Closing"), action: #selector(toggleCloseSendsBack), keyEquivalent: "")
-        red.target = self
-        red.toolTip = L("关掉这一项，红色按钮就和在对方 Mac 上一样：关闭窗口。打开时，按住 ⌥ 点红色按钮也是关闭。", "When this is off, the red button closes the window, as on the other Mac. When it's on, Option-click the red button to close.")
-        let tiles = appMenu.addItem(withTitle: L("对方的每个 App 在 Dock 里都有独立图标", "Show Each Remote App in the Dock"), action: #selector(toggleDockTiles), keyEquivalent: "")
-        tiles.target = self
-        appMenu.addItem(.separator())
-        let sound = appMenu.addItem(withTitle: L("播放对方 Mac 的声音", "Play Sound from the Other Mac"), action: #selector(toggleSound(_:)), keyEquivalent: "")
-        sound.target = self
-        sound.state = playSound ? .on : .off
-        microphoneItem.target = self
-        microphoneItem.action = #selector(toggleMicrophone)
-        microphoneItem.toolTip = L("对方 Mac 上有 App 录音时，它听到的是这台 Mac 的麦克风。只在那边真的有 App 录音时才打开麦克风。", "When an app on the other Mac records, it hears this Mac's microphone. The microphone is on only while an app there is recording.")
-        appMenu.addItem(microphoneItem)
-        microphoneHelpItem.target = self
-        microphoneHelpItem.action = #selector(showMicrophoneHelp)
-        appMenu.addItem(microphoneHelpItem)
-        appMenu.addItem(.separator())
-        sharingItem.target = self
-        sharingItem.action = #selector(toggleSharing)
-        appMenu.addItem(sharingItem)
-        settingItems = [[red, tiles], [sound, microphoneItem, microphoneHelpItem], [sharingItem], [updateItem]]
-        settingToggles = Set([red, tiles, sound, microphoneItem, sharingItem].map(ObjectIdentifier.init))
-        picker.onSetting = { [weak self] id in self?.performSetting(id) }
+        settings.onSwitch = { [weak self] which, on in self?.setSetting(which, on) }
+        settings.onMicrophoneHelp = { [weak self] in self?.showMicrophoneHelp() }
+        settings.onHostSettings = { [weak self] in self?.openHostSetup() }
+        settings.onCheckForUpdates = { [weak self] in self?.updates.checkNow() }
+        picker.onOpenSettings = { [weak self] in self?.showSettings() }
         refreshSharing()
-        refreshMicrophoneMenu()
+        refreshMicrophoneSettings()
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: L("隐藏 Ferry", "Hide Ferry"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: L("退出 Ferry", "Quit Ferry"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -940,7 +1045,9 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             "menuBar": NSApp.mainMenu?.items.map { $0.submenu.flatMap { $0.title.isEmpty ? nil : $0.title } ?? $0.title } ?? [],
             "appMenu": NSApp.mainMenu?.items.first?.submenu?.items.map(\.title).filter { !$0.isEmpty } ?? [],
             "dockMenu": applicationDockMenu(NSApp)?.items.map(\.title) ?? [],
-            "settings": picker.settings.map { $0.map { ["title": $0.title, "on": $0.on as Any, "enabled": $0.enabled] } },
+            "settings": settings.summary,
+            "screens": NSScreen.screens.map { [$0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] },
+            "settingsWindow": settingsWindowShown != nil,
             "pickerTitle": pickerWindow.map { [$0.title, $0.subtitle, $0.toolbar?.isVisible == true ? "toolbar" : "no toolbar"] } ?? [],
             "listStyle": picker.listStyle.rawValue,
             "dockTiles": dockTiles.summary,
@@ -991,8 +1098,8 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         result["hostDevice"] = hostMicrophone?.device ?? ""
         result["hostRecording"] = hostMicrophone?.recording ?? []
         result["hostSaid"] = hostMicrophone != nil
-        result["menu"] = ["title": microphoneItem.title, "subtitle": microphoneItem.subtitle ?? "",
-                          "on": microphoneItem.state == .on, "helpShown": !microphoneHelpItem.isHidden]
+        result["menu"] = ["subtitle": settings.microphoneStatus ?? "", "on": settings.shareMicrophone,
+                          "helpShown": settings.microphoneNeedsHelp]
         result["note"] = picker.microphone.map { "\($0)" } ?? ""
         return result
     }

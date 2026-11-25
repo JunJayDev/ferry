@@ -175,7 +175,10 @@ final class WindowDirector {
 
     /// Moves a window onto the stage: into `frame` (stage points) when the
     /// client names one, otherwise centered and shrunk to fit if needed.
-    func pull(_ id: CGWindowID, focus: Bool, frame wanted: CGRect? = nil) throws {
+    /// `home`: where it goes back to, when not where it is now (a window
+    /// handed over by dragging it to the edge goes back to where the drag
+    /// began).
+    func pull(_ id: CGWindowID, focus: Bool, frame wanted: CGRect? = nil, home homeFrame: CGRect? = nil) throws {
         guard let window = locate(id) else { throw PullError.notFound }
         if window.isFullScreen { throw PullError.fullScreen }
         if let app = NSRunningApplication(processIdentifier: window.pid), app.isHidden {
@@ -191,7 +194,7 @@ final class WindowDirector {
         // The system may have moved it to the stage already, when the stage
         // appeared (see `before`): home is where it was before that.
         if let was = before[id] { frame = was.frame }
-        if home[id] == nil { home[id] = (window.pid, frame) }
+        if home[id] == nil { home[id] = (window.pid, homeFrame ?? frame) }
         if focus, frontBefore == nil { frontBefore = NSWorkspace.shared.frontmostApplication }
         lock.unlock()
 
