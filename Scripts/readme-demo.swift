@@ -320,6 +320,9 @@ let pinned: [(NSImage, Bool)] = [
     (appIcon("/System/Applications/System Settings.app"), false),
     (appIcon(ferryApp), true),
 ]
+/// Ferry's Dock icon while another Mac's windows are here: the ferry coming
+/// bow first (ClientApp.showControlling).
+let controllingIcon = NSImage(contentsOfFile: ferryApp + "/Contents/Resources/FerryControlling.png") ?? pinned[pinned.count - 1].0
 let trash = NSImage(named: NSImage.trashEmptyName) ?? appIcon("/System/Library/CoreServices/Dock.app")
 let iconSide = 50.0, slot = 56.0, dockPadding = 7.0
 let dockHeight = iconSide + dockPadding * 2 + 4
@@ -532,7 +535,11 @@ func drawFront(at t: Double) {
     tiles.append((notesTile, progress(t, notesArrives, notesArrives + 0.35) * (1 - progress(t, sendNotes + 0.1, sendNotes + 0.45))))
     tiles.append((terminalTile, progress(t, terminalArrives, terminalArrives + 0.35)
                     * (1 - progress(t, sendTerminal + 0.1, sendTerminal + 0.45))))
-    drawDock(pinned, tiles)
+    // Ferry's icon turns while a window of the Mac mini is here.
+    let controlling = (t >= notesArrives && t < sendNotes + 0.1) || (t >= terminalArrives && t < sendTerminal + 0.1)
+    var dockApps = pinned
+    if controlling { dockApps[dockApps.count - 1].0 = controllingIcon }
+    drawDock(dockApps, tiles)
 
     drawPointer(at: pointer(at: t), pressed: pressed(at: t))
 }

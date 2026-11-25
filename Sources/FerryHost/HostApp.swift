@@ -3,6 +3,7 @@ import FerryKit
 
 final class HostApp: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
+    private var setupShownForRefusal = Date.distantPast
     private var statusTimer: Timer?
     private var permissionLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private var sessionLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -112,6 +113,14 @@ final class HostApp: NSObject, NSApplicationDelegate {
         do {
             let server = try Server(microphone: microphone)
             server.onSessionChange = { [weak self] in self?.refreshStatus() }
+            // Someone tries to connect while the permissions are missing:
+            // say so here too, at most once a minute.
+            NotificationCenter.default.addObserver(forName: Session.turnedAwayForPermissions, object: nil, queue: .main) { [weak self] _ in
+                guard let self, Date().timeIntervalSince(self.setupShownForRefusal) > 60 else { return }
+                self.setupShownForRefusal = Date()
+                Log.info("setup: shown because a device was turned away for missing permissions")
+                self.setup?.show()
+            }
             server.onPairingRequest = { [weak self] request in self?.ask(request) }
             server.start()
             self.server = server
@@ -206,12 +215,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
 
     private func installStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let image = NSImage(systemSymbolName: "ferry", accessibilityDescription: "Ferry Host") {
-            image.isTemplate = true
-            item.button?.image = image
-        } else {
-            item.button?.title = "F"
-        }
+        item.button?.image = FerryGlyph.menuBar()
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "Ferry Host", action: nil, keyEquivalent: ""))
         menu.addItem(sessionLine)

@@ -4,6 +4,10 @@ import Network
 
 /// Everything the host does for one connected client.
 final class Session {
+    /// Posted on the main queue when a device was turned away because this
+    /// Mac has not allowed Ferry Host yet: the setup window comes forward.
+    static let turnedAwayForPermissions = Notification.Name("FerryHostTurnedAwayForPermissions")
+
     private let connection: FerryConnection
     /// Serial queue for everything arriving from the client. Input events are
     /// posted from here, so nothing slow may run on it.
@@ -444,6 +448,7 @@ final class Session {
         guard Permissions.screenRecording, Permissions.accessibility else {
             connection.send(HostMessage.notice(text("对方 Mac 上的 Ferry Host 缺少权限。请在那台 Mac 的「系统设置 → 隐私与安全性」里，在「屏幕与系统音频录制」和「辅助功能」两处允许 Ferry Host。",
                                                     "Ferry Host on the other Mac is missing permissions. On that Mac, in System Settings → Privacy & Security, allow Ferry Host under Screen & System Audio Recording and under Accessibility.")))
+            DispatchQueue.main.async { NotificationCenter.default.post(name: Session.turnedAwayForPermissions, object: nil) }
             return close(reason: "missing permission", afterSending: true)
         }
         connection.send(HostMessage.welcome(Welcome(

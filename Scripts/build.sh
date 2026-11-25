@@ -116,6 +116,8 @@ fi
 APP=build/Ferry.app
 HELPER="$APP/Contents/Library/LoginItems/Ferry Host.app"
 bundle "$APP" Ferry Support/Client-Info.plist "$FERRY_ID" "$FERRY_FORMER_ID" ferry-appcast.xml
+# The Dock icon while another Mac's windows are here (ClientApp.showControlling).
+cp Support/FerryControlling.png "$APP/Contents/Resources/FerryControlling.png"
 # Ferry Host keeps its own identifier, so that the Screen Recording and
 # Accessibility permissions a Mac gave it stay; macOS starts it as Ferry's
 # login item (SMAppService.loginItem) once sharing is on.

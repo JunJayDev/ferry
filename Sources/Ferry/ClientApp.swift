@@ -286,14 +286,26 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
 
     /// `pairIfNeeded`: the user asked for this host, so pairing may start
     /// when there is no key for it. Automatic attempts never ask the host's user.
-    private func connect(pairIfNeeded: Bool = false) {
+    /// Failed attempts in a row since the last connection or the user's own
+    /// try; the wait before the next try grows with them.
+    private var failuresInARow = 0
+    /// This attempt is one the app makes by itself after a failure: the
+    /// screen keeps saying why the last one failed instead of flipping to
+    /// "Connecting…" and back every few seconds.
+    private var retrying = false
+
+    private func connect(pairIfNeeded: Bool = false, retry: Bool = false) {
         reconnectTimer?.invalidate()
         stopPairing()
         session?.disconnect()
         manager?.closeAll()
         manager = nil
-        picker.notice = nil
-        picker.status = .connecting
+        retrying = retry
+        if !retry {
+            failuresInARow = 0
+            picker.notice = nil
+            picker.status = .connecting
+        }
         setHostMicrophone(nil)
         connectAttempt += 1
         let attempt = connectAttempt, target = address
@@ -322,8 +334,10 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             guard let self, let session, self.session === session else { return }
             switch state {
             case .connecting:
-                self.picker.status = .connecting
+                if !self.retrying { self.picker.status = .connecting }
             case .ready(let welcome):
+                self.failuresInARow = 0
+                self.retrying = false
                 self.hostSendsAppIcons = welcome.appIcons == true
                 self.desktopCommand.hostName = welcome.hostName
                 if welcome.desktop == true, self.desktopCommand.isSet { session.send(.watchDesktop) }
@@ -343,13 +357,18 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
                     self.automation?.start()
                 }
             case .failed(let reason):
+                let wasFailing = self.retrying
                 self.desktopCommand.sessionEnded()
-                self.picker.status = .failed(reason)
+                if self.picker.status != .failed(reason) { self.picker.status = .failed(reason) }
                 self.setHostMicrophone(nil)
                 self.refreshTimer?.invalidate()
                 self.manager?.closeAll()
                 self.manager = nil
-                self.showPicker()
+                self.showControlling(false)
+                // The list comes forward once, when the connection is lost,
+                // not again at every failed retry.
+                if !wasFailing { self.showPicker() }
+                self.failuresInARow += 1
                 // The way there may be over Tailscale; see what it says now.
                 self.directory.refreshTailscale()
                 // Another device took this Mac's place at the host. Coming
@@ -363,14 +382,16 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
                 // Keep trying: the host may simply not be up yet. If the same
                 // Mac is seen under another address, this Mac has moved to
                 // another network, or back: try it there.
-                self.reconnectTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
+                // 3 seconds after the first failure, then longer, up to 30.
+                let wait = min(30, 3 * pow(2, Double(min(self.failuresInARow, 5) - 1)))
+                self.reconnectTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
                     guard let self else { return }
                     if let other = self.directory.alternative(to: self.address) {
                         Log.info("app: \(self.address) does not answer; the same Mac is at \(other)")
                         self.address = other
                         self.picker.address = other
                     }
-                    self.connect()
+                    self.connect(retry: true)
                 }
             }
         }
@@ -378,6 +399,7 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             guard let self, let session, self.session === session else { return }
             self.manager?.closeAll()
             self.manager = nil
+            self.showControlling(false)
             guard let stage else {
                 self.pulled.removeAll()
                 return
@@ -392,6 +414,7 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             self.manager?.onApps = { [weak self] apps in
                 guard let self else { return }
                 self.dockTiles.show(apps, icons: self.picker.icons)
+                self.showControlling(!apps.isEmpty)
             }
         }
         session.onWindowList = { [weak self] windows, icons in
@@ -572,6 +595,19 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
 
     // MARK: Windows and menus
 
+    /// The Dock icon: the ferry from the side, like Ferry Host's, and the
+    /// ferry coming bow first while another Mac's windows are here (the
+    /// owner, 2026-11-25).
+    private lazy var controllingIcon: NSImage? = Bundle.main.url(forResource: "FerryControlling", withExtension: "png")
+        .flatMap { NSImage(contentsOf: $0) }
+    private var showsControlling = false
+
+    private func showControlling(_ on: Bool) {
+        guard on != showsControlling else { return }
+        showsControlling = on
+        NSApp.applicationIconImage = on ? controllingIcon : nil
+    }
+
     @objc func showPicker() {
         if pickerWindow == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 600),
@@ -592,8 +628,9 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             pickerWindow = window
             // That row has buttons only while connected; the other screens
             // have nothing there, not even the title (PickerView).
-            statusWatch = picker.$status.receive(on: DispatchQueue.main).sink { [weak window] status in
+            statusWatch = picker.$status.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak window] status in
                 window?.toolbar?.isVisible = status == .ready
+                Log.info("list: \(status)")
             }
         }
         refreshSettings()

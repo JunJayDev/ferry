@@ -111,9 +111,11 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     }
 
     private func bringForward(_ window: NSWindow) {
-        if quiet {
-            window.orderFrontRegardless()
-        } else {
+        // In front even when macOS does not let a helper started in the
+        // background take the keyboard (it then stays behind other windows,
+        // and the Mac seems to say nothing).
+        window.orderFrontRegardless()
+        if !quiet {
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
         }
@@ -405,6 +407,7 @@ struct SetupView: View {
             HelpLine("lock.shield", L("Ferry Host 需要这两项权限：一项用于在另一台 Mac 上显示这台 Mac 的窗口，另一项用于让你操作这些窗口。", "Ferry Host needs both permissions: one to display this Mac's windows on the other Mac, and one to let you work in them."))
             HelpLine("arrow.clockwise", L("“录屏与系统录音”权限仅在退出并重新打开 Ferry Host 后才会生效。", "Screen & System Audio Recording takes effect only after you quit and reopen Ferry Host."))
             HelpLine("gearshape", L("如果点击“允许”后 macOS 未弹出提示，请前往“系统设置”→“隐私与安全性”打开 Ferry Host。", "If macOS does not show a prompt after clicking Allow, turn on Ferry Host in System Settings → Privacy & Security."))
+            HelpLine("minus.circle", L("如果“系统设置”中已打开 Ferry Host，但此处仍提示缺少权限，可能是更新或移动 Ferry 后列表中仍是旧条目。请在列表中选中 Ferry Host，点按“−”移除，再返回此处点按“允许”。", "If Ferry Host is already turned on in System Settings but still shows as missing, the entry may be outdated after updating or moving Ferry. Select Ferry Host in the list, click “−” to remove it, then return here and click “Allow”."))
         }
         HelpLine("network", L("macOS 还会询问是否允许 Ferry Host 查找本地网络上的设备。请点击允许，否则这台 Mac 不会出现在另一台 Mac 的列表中。", "macOS will also ask whether Ferry Host can find devices on the local network. Allow it so this Mac appears in the list on the other Mac."))
         Link(L("访问 Ferry 支持页面", "Ferry Support"), destination: Website.support)
