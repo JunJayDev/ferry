@@ -73,6 +73,9 @@ import FerryKit
 ///                                            the bar), each alone with its transparent
 ///                                            corners and no shadow, and where each is,
 ///                                            to --dump (ClientApp.shootWindows)
+///     {"setting": "Sound"}                   a click on the first setting under the
+///                                            window list's gear whose title has this
+///     {"listStyle": "list"}                  the window list as a list ("grid": pictures)
 ///     {"snapshot": "name"}                   write the window list as name.png to --dump
 ///     {"pickerShot": "name"}                 a picture of the window list as the screen
 ///                                            shows it (a sheet on it included), to
@@ -341,6 +344,10 @@ final class Automation {
             app.snapshotPicker(named: name)
         } else if let name = step["pickerShot"] as? String {
             app.shootPicker(named: name)
+        } else if let title = step["setting"] as? String {
+            app.performSetting(titled: title)
+        } else if let style = step["listStyle"] as? String {
+            app.picker.listStyle = PickerModel.ListStyle(rawValue: style) ?? .grid
         } else if let on = step["microphone"] as? Bool {
             app.setShareMicrophone(on)
         } else if step["microphoneHelp"] != nil {

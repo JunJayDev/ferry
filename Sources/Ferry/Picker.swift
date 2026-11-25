@@ -71,6 +71,27 @@ final class PickerModel: ObservableObject {
     }
     @Published var microphone: MicrophoneNote?
 
+    /// One of Ferry's settings as its item in the app menu says it, for the
+    /// gear in the window list, which shows the same items.
+    struct Setting: Identifiable, Equatable {
+        let id: Int
+        let title: String
+        let subtitle: String?
+        /// Whether it is on; nil for a command (Check for Updates…).
+        let on: Bool?
+        let enabled: Bool
+    }
+    /// How the windows are shown: pictures in a grid, or a list grouped by
+    /// app. Kept for the next launch.
+    enum ListStyle: String { case grid, list }
+    @Published var listStyle = ListStyle(rawValue: UserDefaults.standard.string(forKey: "windowListStyle") ?? "") ?? .grid {
+        didSet { UserDefaults.standard.set(listStyle.rawValue, forKey: "windowListStyle") }
+    }
+
+    /// The settings in groups, a line between two groups.
+    @Published var settings: [[Setting]] = []
+    var onSetting: ((Int) -> Void)?
+
     var onPull: ((WindowInfo) -> Void)?
     var onRelease: ((WindowInfo) -> Void)?
     var onConnect: ((String) -> Void)?
@@ -168,6 +189,15 @@ struct PickerView: View {
         }
         .frame(minWidth: 440, minHeight: 460)
         .windowGround()
+        // In the row of the window's three buttons while connected (the
+        // app sets whether the title shows).
+        .navigationTitle(model.status == .ready ? model.hostName : "")
+        .navigationSubtitle(model.status == .ready ? windowCount : "")
+    }
+
+    private var windowCount: String {
+        let count = model.windows.count
+        return count == 1 ? L("1 个打开的窗口", "1 open window") : L("\(count) 个打开的窗口", "\(count) open windows")
     }
 
     /// The host's name once it said it, its address until then.
@@ -802,19 +832,18 @@ private struct CodeDigits: View {
 
 // MARK: - The connected window list
 
-/// The windows of the connected Mac, as pictures, the way the iPhone app
-/// shows them: each in its own shape, with its app's icon and its title.
+/// The windows of the connected Mac, as pictures the way the iPhone app
+/// shows them, or as a list grouped by app. The host's name and how many
+/// windows it has are in the title bar row; at its right, the network badge,
+/// the switch between the two views and the settings.
 private struct WindowList: View {
     @ObservedObject var model: PickerModel
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-                .padding(.horizontal, 22)
-                .padding(.top, 6)
             searchField
                 .padding(.horizontal, 22)
-                .padding(.top, 14)
+                .padding(.top, 8)
                 .padding(.bottom, 6)
             let shown = model.shownWindows
             if shown.isEmpty {
@@ -827,52 +856,95 @@ private struct WindowList: View {
                 Spacer()
             } else {
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 280), spacing: 18, alignment: .bottom)],
-                              spacing: 22) {
-                        ForEach(shown) { window in
-                            WindowCard(window: window, icon: model.icons[window.pid], preview: model.previews[window.id],
-                                       busy: model.pulling == window.id,
-                                       action: { model.onPull?(window) },
-                                       release: { model.onRelease?(window) })
-                        }
+                    switch model.listStyle {
+                    case .grid: grid(shown)
+                    case .list: list(shown)
                     }
-                    .padding(.horizontal, 22)
-                    .padding(.top, 12)
-                    .padding(.bottom, 20)
                 }
+            }
+        }
+        .toolbar {
+            // .automatic: at the right end of the row (.primaryAction is the
+            // left end on the Mac).
+            ToolbarItemGroup(placement: .automatic) {
+                if model.tailscale != nil { awayBadge }
+                Picker(selection: $model.listStyle) {
+                    Label(L("网格视图", "Grid View"), systemImage: "square.grid.2x2").tag(PickerModel.ListStyle.grid)
+                        .help(L("网格视图", "Grid View"))
+                    Label(L("列表视图", "List View"), systemImage: "list.bullet").tag(PickerModel.ListStyle.list)
+                        .help(L("列表视图", "List View"))
+                } label: {
+                    Text(L("网格视图", "Grid View"))
+                }
+                .pickerStyle(.segmented)
+                .labelStyle(.iconOnly)
+                SettingsMenu(model: model)
             }
         }
     }
 
-    private var host: String { model.hostName }
-
-    private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(model.hostName)
-                    .font(.system(size: 22, weight: .bold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                HStack(spacing: 6) {
-                    Circle().fill(MacLook.success).frame(width: 7, height: 7)
-                    let count = model.windows.count
-                    Text(count == 1 ? L("1 个打开的窗口", "1 open window") : L("\(count) 个打开的窗口", "\(count) open windows"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: 8)
-            if model.tailscale != nil {
-                Button { model.showingAway.toggle() } label: {
-                    Badge(model.reachableFromAnywhere ? L("跨网络可用", "Any Network") : L("仅限当前网络", "This Network Only"),
-                          tint: model.reachableFromAnywhere ? MacLook.success : .secondary,
-                          symbol: model.reachableFromAnywhere ? "checkmark.circle" : "exclamationmark.circle")
-                }
-                .buttonStyle(.plain)
-                .help(L("显示这台 Mac 切换到其他网络后是否仍可连接 \(host)。", "Whether this Mac can still reach \(host) from another network."))
-                .popover(isPresented: $model.showingAway, arrowEdge: .bottom) { awayExplanation }
+    private func grid(_ shown: [WindowInfo]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 280), spacing: 18, alignment: .bottom)],
+                  spacing: 22) {
+            ForEach(shown) { window in
+                WindowCard(window: window, icon: model.icons[window.pid], preview: model.previews[window.id],
+                           busy: model.pulling == window.id,
+                           action: { model.onPull?(window) },
+                           release: { model.onRelease?(window) })
             }
         }
+        .padding(.horizontal, 22)
+        .padding(.top, 12)
+        .padding(.bottom, 20)
+    }
+
+    /// Each app a card: its icon and name, then a row per window.
+    private func list(_ shown: [WindowInfo]) -> some View {
+        var groups: [[WindowInfo]] = []
+        for window in shown {
+            if groups.last?.first?.pid == window.pid { groups[groups.count - 1].append(window) } else { groups.append([window]) }
+        }
+        return LazyVStack(spacing: 12) {
+            ForEach(groups, id: \.first!.pid) { windows in
+                VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        if let icon = model.icons[windows[0].pid] {
+                            Image(nsImage: icon).resizable().frame(width: 20, height: 20)
+                        }
+                        Text(windows[0].app)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+                    ForEach(windows) { window in
+                        WindowRow(window: window, busy: model.pulling == window.id,
+                                  action: { model.onPull?(window) },
+                                  release: { model.onRelease?(window) })
+                    }
+                }
+                .padding(.bottom, 6)
+                .cardSurface()
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 8)
+        .padding(.bottom, 20)
+    }
+
+    private var host: String { model.hostName }
+
+    private var awayBadge: some View {
+        Button { model.showingAway.toggle() } label: {
+            Badge(model.reachableFromAnywhere ? L("跨网络可用", "Any Network") : L("仅限当前网络", "This Network Only"),
+                  tint: model.reachableFromAnywhere ? MacLook.success : .secondary,
+                  symbol: model.reachableFromAnywhere ? "checkmark.circle" : "exclamationmark.circle")
+        }
+        .buttonStyle(.plain)
+        .help(L("显示这台 Mac 切换到其他网络后是否仍可连接 \(host)。", "Whether this Mac can still reach \(host) from another network."))
+        .popover(isPresented: $model.showingAway, arrowEdge: .bottom) { awayExplanation }
     }
 
     private var searchField: some View {
@@ -921,6 +993,90 @@ private struct WindowList: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(16)
         .frame(width: 300, alignment: .leading)
+    }
+}
+
+/// The gear at the right of the title bar row: the settings that are also
+/// in the app menu, the same items.
+private struct SettingsMenu: View {
+    @ObservedObject var model: PickerModel
+
+    var body: some View {
+        Menu {
+            ForEach(Array(model.settings.enumerated()), id: \.offset) { index, group in
+                if index > 0 { Divider() }
+                ForEach(group) { setting in
+                    Group {
+                        if let on = setting.on {
+                            Toggle(isOn: Binding(get: { on }, set: { _ in model.onSetting?(setting.id) })) { label(setting) }
+                        } else {
+                            Button { model.onSetting?(setting.id) } label: { label(setting) }
+                        }
+                    }
+                    .disabled(!setting.enabled)
+                }
+            }
+        } label: {
+            Label(L("设置", "Settings"), systemImage: "gearshape")
+        }
+        .menuIndicator(.hidden)
+        .help(L("设置", "Settings"))
+    }
+
+    @ViewBuilder private func label(_ setting: PickerModel.Setting) -> some View {
+        Text(setting.title)
+        if let subtitle = setting.subtitle { Text(subtitle) }
+    }
+}
+
+/// One window in the list view: its title, where it is, and Send Back for
+/// one that is on this Mac. A click brings it over.
+private struct WindowRow: View {
+    let window: WindowInfo
+    let busy: Bool
+    let action: () -> Void
+    let release: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: action) {
+                HStack(spacing: 8) {
+                    Text(window.title.isEmpty ? L("（无标题）", "(Untitled)") : window.title)
+                        .font(.system(size: 13))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 12)
+                    if busy {
+                        ProgressView().controlSize(.small)
+                    } else if window.onStage {
+                        Badge(L("在此 Mac 上", "On This Mac"))
+                    } else if window.minimized {
+                        Text(L("已最小化", "Minimized"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if window.onStage && !busy {
+                Button(L("送回", "Send Back"), action: release)
+                    .buttonStyle(.secondary)
+                    .controlSize(.small)
+                    .help(L("将此窗口送回另一台 Mac，窗口会保持打开。", "Send this window back to the other Mac. It stays open."))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .fill(hovering ? MacLook.accent.opacity(0.10) : .clear))
+        .padding(.horizontal, 6)
+        .onHover { hovering = $0 }
+        .help(window.title.isEmpty ? window.app : window.app + " — " + window.title)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(window.title.isEmpty ? window.app : window.app + ", " + window.title)
     }
 }
 

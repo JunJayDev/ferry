@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CoreImage
 import FerryClientKit
 import FerryKit
@@ -82,9 +83,9 @@ struct Options {
     }
 }
 
-final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private let options = Options(arguments: CommandLine.arguments)
-    private let picker = PickerModel()
+    let picker = PickerModel()
     private var pickerWindow: NSWindow?
     private var session: RemoteSession?
     /// Hosts on the network, and the keys for the paired ones.
@@ -127,6 +128,11 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Automatic updates; only release builds have a feed.
     private let updates = Updates()
     private lazy var updateItem = updates.menuItem()
+    /// The app menu's settings, in groups, which the gear in the window list
+    /// shows too; the ones that are on or off are in `settingToggles`.
+    private var settingItems: [[NSMenuItem]] = []
+    private var settingToggles: Set<ObjectIdentifier> = []
+    private var statusWatch: AnyCancellable?
     private var updateTest: ClientUpdateTest?
     private var pickerTest: PickerTest?
     /// When the window list last asked the host for pictures of its windows.
@@ -565,15 +571,25 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
             window.title = "Ferry"
-            window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: PickerView(model: picker))
+            let hosting = NSHostingView(rootView: PickerView(model: picker))
+            // The list's title, its count and its buttons go into the row of
+            // the window's three buttons.
+            hosting.sceneBridgingOptions = [.title, .toolbars]
+            window.contentView = hosting
+            window.toolbarStyle = .unified
             window.center()
             // A test's window always has the size it is made with.
             if !options.quiet { window.setFrameAutosaveName("FerryPicker") }
             pickerWindow = window
+            // That row has buttons only while connected; the other screens
+            // have nothing there, not even the title (PickerView).
+            statusWatch = picker.$status.receive(on: DispatchQueue.main).sink { [weak window] status in
+                window?.toolbar?.isVisible = status == .ready
+            }
         }
+        refreshSettings()
         session?.send(.listWindows)
         askForPreviews(force: true)
         if options.quiet {
@@ -661,6 +677,40 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         microphoneItem.subtitle = subtitle
         microphoneHelpItem.isHidden = !(hostMicrophone.map { $0.device == nil } ?? false)
+        refreshSettings()
+    }
+
+    /// What the gear in the window list shows: the app menu's settings as
+    /// they are now.
+    private func refreshSettings() {
+        var id = 0
+        picker.settings = settingItems.map { group in
+            group.compactMap { item in
+                defer { id += 1 }
+                let enabled = item.action != nil && ((item.target as? NSMenuItemValidation)?.validateMenuItem(item) ?? true)
+                guard !item.isHidden else { return nil }
+                return PickerModel.Setting(id: id, title: item.title, subtitle: item.subtitle,
+                                           on: settingToggles.contains(ObjectIdentifier(item)) ? item.state == .on : nil,
+                                           enabled: enabled)
+            }
+        }
+    }
+
+    /// For tests: a click on the first setting whose title has this text.
+    func performSetting(titled text: String) {
+        guard let setting = picker.settings.joined().first(where: { $0.title.contains(text) }) else {
+            Log.error("automation: no setting titled \(text)")
+            return
+        }
+        performSetting(setting.id)
+    }
+
+    /// A click on a setting under the gear: what its menu item does.
+    private func performSetting(_ id: Int) {
+        let items = settingItems.flatMap { $0 }
+        guard items.indices.contains(id), let action = items[id].action else { return }
+        NSApp.sendAction(action, to: items[id].target, from: items[id])
+        refreshSettings()
     }
 
     /// What the other Mac needs before its apps can hear this one.
@@ -755,6 +805,9 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         microphoneHelpItem.target = self
         microphoneHelpItem.action = #selector(showMicrophoneHelp)
         appMenu.addItem(microphoneHelpItem)
+        settingItems = [[red, tiles], [sound, microphoneItem, microphoneHelpItem], [updateItem]]
+        settingToggles = Set([red, tiles, sound, microphoneItem].map(ObjectIdentifier.init))
+        picker.onSetting = { [weak self] id in self?.performSetting(id) }
         refreshMicrophoneMenu()
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: L("隐藏 Ferry", "Hide Ferry"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -807,6 +860,9 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             "menuBar": NSApp.mainMenu?.items.map { $0.submenu.flatMap { $0.title.isEmpty ? nil : $0.title } ?? $0.title } ?? [],
             "appMenu": NSApp.mainMenu?.items.first?.submenu?.items.map(\.title).filter { !$0.isEmpty } ?? [],
             "dockMenu": applicationDockMenu(NSApp)?.items.map(\.title) ?? [],
+            "settings": picker.settings.map { $0.map { ["title": $0.title, "on": $0.on as Any, "enabled": $0.enabled] } },
+            "pickerTitle": pickerWindow.map { [$0.title, $0.subtitle, $0.toolbar?.isVisible == true ? "toolbar" : "no toolbar"] } ?? [],
+            "listStyle": picker.listStyle.rawValue,
             "dockTiles": dockTiles.summary,
             "handle": manager?.handle.state ?? [:],
             "minimized": manager?.minimizedDescription ?? [],
