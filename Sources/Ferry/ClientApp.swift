@@ -204,7 +204,7 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             Log.info("app: looking for hosts again")
             self?.directory.startBrowsing()
         }
-        picker.onOpenWebsite = { NSWorkspace.shared.open($0) }
+        picker.onOpenLink = { NSWorkspace.shared.open($0) }
         picker.onShare = { [weak self] on in self?.setSharing(on) }
         picker.onOpenHostSetup = { Sharing.showHostSetup() }
         if let file = options.pickerScript {

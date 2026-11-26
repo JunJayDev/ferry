@@ -7,11 +7,11 @@ import SwiftUI
 ///
 /// The window and its cards are the system's own colours (the owner,
 /// 2026-11-25: no colour scheme of our own on the main screens). The icon's
-/// sea, the website's deep teal, is the one colour of Ferry's own: the one
+/// sea, a deep teal (also the README's badges), is the one colour of Ferry's own: the one
 /// prominent button per screen, symbols in tinted rounded squares, badges,
 /// the ring of a window that is here.
 public enum MacLook {
-    /// Symbols, rings, links: the website's `--accent`.
+    /// Symbols, rings, links.
     public static let accent = dynamic(light: (0x0b, 0x6f, 0x86), dark: (0x5a, 0xc0, 0xd3))
     /// Behind white words on a button: one colour dark enough to read on in
     /// either appearance, as in the iPhone app.
@@ -353,9 +353,13 @@ public struct TrailingIconLabelStyle: LabelStyle {
     }
 }
 
-/// Ferry's website, in the language of the interface.
-public enum Website {
-    public static var home: URL { URL(string: L("https://junjaydev.github.io/ferry/zh/", "https://junjaydev.github.io/ferry/"))! }
-    public static var support: URL { URL(string: L("https://junjaydev.github.io/ferry/zh/support/", "https://junjaydev.github.io/ferry/support/"))! }
+/// Ferry's pages on GitHub (it has no website of its own), in the language of
+/// the interface: the newest release to download, and the README's FAQ.
+public enum FerryLinks {
+    public static let download = URL(string: "https://github.com/JunJayDev/ferry/releases/latest")!
+    public static var support: URL {
+        URL(string: L("https://github.com/JunJayDev/ferry/blob/main/README.zh-CN.md#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98",
+                      "https://github.com/JunJayDev/ferry#faq"))!
+    }
 }
 #endif

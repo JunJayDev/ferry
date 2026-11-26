@@ -109,8 +109,8 @@ final class PickerModel: ObservableObject {
     var onOpenLocalNetworkSettings: (() -> Void)?
     /// Looks for hosts on this network again.
     var onSearchAgain: (() -> Void)?
-    /// Opens a page of Ferry's website.
-    var onOpenWebsite: ((URL) -> Void)?
+    /// Opens one of `FerryLinks`.
+    var onOpenLink: ((URL) -> Void)?
     /// Turns sharing this Mac's windows on or off.
     var onShare: ((Bool) -> Void)?
     /// Opens Ferry Host's setup window.
@@ -511,7 +511,7 @@ private struct Chooser: View {
         }
         HelpLine("wifi", L("两台 Mac 必须位于同一网络。如需连接位于其他网络的 Mac，请使用下方的 Tailscale。", "Both Macs must be on the same network. For a Mac on another network, use Tailscale below."))
         HelpLine("keyboard", L("你也可以输入另一台 Mac 的主机名（例如 Mac-mini.local）或 IP 地址。", "You can also enter the other Mac's hostname (for example, Mac-mini.local) or IP address."))
-        Button(L("访问 Ferry 支持页面", "Ferry Support")) { model.onOpenWebsite?(Website.support) }
+        Button(L("访问 Ferry 支持页面", "Ferry Support")) { model.onOpenLink?(FerryLinks.support) }
             .buttonStyle(.plain)
             .foregroundStyle(MacLook.accent)
     }

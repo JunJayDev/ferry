@@ -75,7 +75,7 @@ an update.
 | `Sources/FerryHost` | Ferry Host, the menu bar helper inside Ferry that runs on the Mac with the windows: capture, the virtual display, input, pairing, the setup window. |
 | `Sources/Ferry` | Ferry, the app on the Mac you sit at: the list of Macs and windows, the mirrored windows, the bar outside a window, Dock icons, and the switch that starts Ferry Host. |
 | `Sources/FerryKit` | What both ends share: the wire format, pairing, discovery, video encoding, sound, the clipboard, the stage-to-screen mapping, the shared look of the windows. |
-| `Sources/FerryClientKit` | What every client shares: the connection to a host, the list of hosts, video decoding, the microphone, the Tailscale link. Also used by the iPhone and iPad app. |
+| `Sources/FerryClientKit` | What every client shares: the connection to a host, the list of hosts, video decoding, the microphone, the Tailscale link. |
 | `Sources/FerryPrivate` | Declarations of the few private macOS interfaces Ferry Host uses (see below). |
 | `Sources/FerryDockTile` | One Dock icon for one remote app; Ferry starts it and carries it inside its bundle. |
 | `Sources/FerryMock` | A stand-in for a host with made-up windows, for work on a client without a second Mac. |
@@ -84,7 +84,6 @@ an update.
 | `Tests/e2e` | Scripted client runs against the mock host. |
 | `Scripts/` | Build, install, deploy, package and test scripts. |
 | `Support/` | Info.plists, entitlements, icons, localized names, release settings. |
-| `website/` | The website, in English and Chinese. |
 
 ## Private macOS APIs
 
@@ -118,7 +117,6 @@ The script steps are listed at the top of `Sources/Ferry/Automation.swift`.
 | `Scripts/readme-demo.sh` | Makes the README's animation from pictures of the real client against the mock's demo windows (`FerryMock --demo`); needs ffmpeg. |
 | `Scripts/first-use-test.sh` | The first-use screens: the setup window and the client's screens before connecting. |
 | `Scripts/update-test.sh` | The automatic update, from one test release to the next, against a feed on this Mac; each release is one disk image and one feed. |
-| `Scripts/site-test.sh` | The website, in headless Chrome (needs Node and Chrome). |
 
 **Ferry Probe** is a window with known contents that logs every event it
 receives, for tests against a real host.
@@ -132,16 +130,6 @@ While a window is over, the host's desktop is larger by the virtual display.
 Mouse-sharing programs such as Deskflow, Synergy or Barrier place their
 screen edges by percent of the whole desktop, so their edges move. Ferry does
 not change their settings.
-
-## Website
-
-`website/` holds Ferry's website, in English and Chinese.
-
-```sh
-Scripts/site.py            # builds it into build/site/
-Scripts/site.py --serve    # builds it and serves it on http://127.0.0.1:4173/
-Scripts/site-test.sh       # drives it in headless Chrome
-```
 
 ## Contributing
 

@@ -14,7 +14,7 @@
 
 <p><a href="https://github.com/JunJayDev/ferry/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-zh-dark.svg"><img src=".github/assets/download-zh-light.svg" alt="下载 Mac 版" height="52"></picture></a></p>
 
-<p><sub>免费且开源 · 需要 macOS 15 或更高版本与 Apple 芯片 · <a href="https://junjaydev.github.io/ferry/zh/">访问官方网站</a></sub></p>
+<p><sub>免费且开源 · 需要 macOS 15 或更高版本与 Apple 芯片</sub></p>
 
 <br>
 
@@ -64,12 +64,6 @@
 </table>
 
 <p><a href="https://github.com/JunJayDev/ferry/releases/latest"><b>下载 Mac 版</b></a> · 若两台 Mac 处于不同网络，请在两台 Mac 上安装 <a href="https://tailscale.com">Tailscale</a> 并登录同一账号。</p>
-
-## iPhone 与 iPad 版
-
-独立的 iPhone 与 iPad 版 Ferry 即将登陆 App Store。它采用同样的方式与已打开窗口共享的 Mac 配对；在手机上不会把整个 Mac 屏幕缩小显示，而是由 Mac 按设备尺寸重新调整每个窗口，让文字保持与在 Mac 上相近的大小。单指即可操作应用，双指用于调整视图，并支持画中画。该版本为付费闭源应用，售价与发布日期尚未确定。
-
-<img alt="即将登陆 App Store" src="https://img.shields.io/badge/%E5%8D%B3%E5%B0%86%E7%99%BB%E9%99%86%20App%20Store-0b6f86?style=flat-square&logo=apple&logoColor=white">
 
 ## 常见问题
 
@@ -141,7 +135,7 @@ Ferry 通过 Sparkle 自动更新，大约每天检查一次，并在安装前�
 <summary><b>Ferry 收费吗？</b></summary>
 <br>
 
-Mac 版 Ferry 免费且开源，采用 GPL-3.0 许可证。即将推出的 iPhone 与 iPad 版 Ferry 将在 App Store 付费发售，售价与发布日期尚未确定。
+Ferry 免费且开源，采用 GPL-3.0 许可证。
 
 </details>
 
@@ -160,7 +154,7 @@ Mac 版 Ferry 免费且开源，采用 GPL-3.0 许可证。即将推出的 iPhon
 
 ## 隐私
 
-Ferry 无需账号，在您的 Mac 之间不经过我们的任何服务器，也不包含任何分析或追踪。两台 Mac 之间的所有通信均经 TLS 加密，配对密钥仅保存在您的 Mac 上，且仅您的用户账户可读。 [阅读完整隐私政策 →](https://junjaydev.github.io/ferry/zh/privacy/)
+Ferry 无需账号，在您的 Mac 之间不经过我们的任何服务器，也不包含任何分析或追踪。两台 Mac 之间的所有通信均经 TLS 加密，配对密钥仅保存在您的 Mac 上，且仅您的用户账户可读。 [阅读完整隐私政策 →](PRIVACY.zh-CN.md)
 
 ## 开发者
 
@@ -176,6 +170,6 @@ Scripts/build.sh     # build and sign the apps into build/
 
 ## 许可证
 
-Ferry 是采用 [GNU General Public License](LICENSE) 第 3 版许可协议的自由软件。Copyright © 2026 JunJayDev。
+Ferry 是采用 [GNU General Public License](LICENSE) 第 3 版许可协议的自由软件。
 
-<sub>Mac、macOS、iPhone、iPad 和 App Store 是 Apple Inc. 的商标；Tailscale 和 BlackHole 归其各自所有者所有；Ferry 与上述各方均无关联。</sub>
+<sub>Mac、macOS 和 App Store 是 Apple Inc. 的商标；Tailscale 和 BlackHole 归其各自所有者所有；Ferry 与上述各方均无关联。</sub>

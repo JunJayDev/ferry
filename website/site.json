@@ -1,8 +1,0 @@
-{
-  "base": "https://junjaydev.github.io/ferry/",
-  "version": "",
-  "ferry_download": "https://github.com/JunJayDev/ferry/releases/download/v{version}/Ferry-{version}.dmg",
-  "app_store": "",
-  "github": "https://github.com/JunJayDev/ferry",
-  "contact": ""
-}

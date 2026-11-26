@@ -1,5 +1,8 @@
+import AppKit
+import CoreAudio
 import CoreMedia
 import FerryKit
+import FerryPrivate
 import ScreenCaptureKit
 
 /// Captures the sound of the apps that have windows on the stage and sends it
@@ -9,12 +12,20 @@ import ScreenCaptureKit
 /// changes as windows come and go, which the picture's must not. ScreenCaptureKit
 /// insists on a picture even here, so it gets the smallest and slowest one.
 ///
+/// The stream runs only while one of those apps plays, and a few seconds
+/// after (`AppSound`, `SoundGate`): macOS counts it as recording, and tools
+/// that react to recording would take Ferry for a call the whole time windows
+/// are over.
+///
 /// The sound still plays on the host's own output as well. Silencing it there
 /// needs a Core Audio process tap, which this does not do.
 final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private let displayID: CGDirectDisplayID
     private let connection: FerryConnection
     private let queue = DispatchQueue(label: "ferry.audio", qos: .userInteractive)
+    /// Asks Core Audio which processes play. The audio server can keep a call
+    /// waiting, and `queue` carries the sound itself.
+    private let server = DispatchQueue(label: "ferry.audio.server", qos: .userInitiated)
 
     // All below: `queue` only.
     private var stream: SCStream?
@@ -22,14 +33,26 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     /// last set up for.
     private var wanted: Set<pid_t> = []
     private var applied: Set<pid_t> = []
+    /// Whether one of the wanted apps plays, or did a moment ago.
+    private var gate = SoundGate()
+    private var open = false
     /// A ScreenCaptureKit call is under way. Calls finish later, and the next
     /// one waits for it rather than overlap.
     private var busy = false
     private var stopped = false
+    /// Waiting for `stop` to be over.
+    private var stopWaiters: [() -> Void] = []
     private var seq: UInt32 = 0
     private var formatReported = false
     /// How long the sound has been pure silence, in seconds.
     private var silence = 0.0
+
+    // `server` only.
+    private var watch: AudioPropertyWatch?
+    private var watchedProcesses: Set<AudioObjectID> = []
+    private var timer: DispatchSourceTimer?
+    private var lookPending = false
+    private var looking: Set<pid_t> = []
 
     /// ScreenCaptureKit delivers silence as readily as sound, all the time.
     /// After this much of it nothing is sent until there is sound again: it
@@ -40,6 +63,9 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Sound is dropped rather than queued once this much waits to be sent:
     /// late sound is worth nothing, and it must not hold up the picture.
     private static let backlogLimit = 1_000_000
+
+    /// `stop` gives up waiting for ScreenCaptureKit after this long.
+    private static let stopWait = 2.0
 
     private var stats = Stats()
     private struct Stats {
@@ -53,39 +79,143 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         self.connection = connection
     }
 
-    /// Capture the sound of these processes' apps. None stops the stream.
+    /// Capture the sound of these processes' apps while they play. None
+    /// stops the stream.
     func setApps(pids: Set<pid_t>) {
         queue.async {
-            guard !self.stopped else { return }
+            guard !self.stopped, pids != self.wanted else { return }
             self.wanted = pids
+            self.listen(for: pids)
+            if pids.isEmpty {
+                self.gate = SoundGate()
+                self.open = false
+            }
             self.reconcile()
         }
     }
 
-    /// For good: later `setApps` calls are ignored.
-    func stop() {
+    /// For good: later `setApps` calls are ignored. `completion` runs on the
+    /// main queue once the stream has stopped, also one still starting: a
+    /// process that quits before leaves replayd recording for nobody, for
+    /// as long as it runs (seen 2026-11-26).
+    func stop(completion: @escaping () -> Void = {}) {
         queue.async {
             self.stopped = true
             self.wanted = []
+            self.listen(for: [])
+            self.stopWaiters.append(completion)
             self.reconcile()
+            self.checkStopped()
+        }
+        queue.asyncAfter(deadline: .now() + Self.stopWait) {
+            guard !self.stopWaiters.isEmpty else { return }
+            Log.error("audio: the stream has not stopped after \(Self.stopWait) s; going on")
+            self.callStopWaiters()
         }
     }
 
-    /// Takes the stream one step toward `wanted`.
+    private func checkStopped() {
+        if stopped, !busy, stream == nil { callStopWaiters() }
+    }
+
+    private func callStopWaiters() {
+        let waiters = stopWaiters
+        stopWaiters = []
+        waiters.forEach { DispatchQueue.main.async(execute: $0) }
+    }
+
+    /// What the stream should capture now.
+    private var target: Set<pid_t> {
+        stopped || !open ? [] : wanted
+    }
+
+    /// Takes the stream one step toward `target`.
     private func reconcile() {
-        guard !busy, wanted != applied else { return }
+        guard !busy, target != applied else { return }
         busy = true
-        let target = wanted
+        let target = self.target
         guard !target.isEmpty else { return shutDown(target) }
         SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { content, error in
             self.queue.async { self.apply(target, content: content, error: error) }
         }
     }
 
+    // MARK: Who plays
+
+    /// Watches whether these apps play, until called with none.
+    private func listen(for apps: Set<pid_t>) {
+        server.async {
+            self.looking = apps
+            guard !apps.isEmpty else {
+                self.watch?.stop()
+                self.watch = nil
+                self.watchedProcesses = []
+                self.timer?.cancel()
+                self.timer = nil
+                return
+            }
+            if self.watch == nil {
+                let watch = AudioPropertyWatch(queue: self.server) { [weak self] in self?.scheduleLook() }
+                watch.watch(AudioDevices.system, kAudioHardwarePropertyProcessObjectList)
+                self.watch = watch
+                // For the gate to close, and in case a change goes unannounced.
+                let timer = DispatchSource.makeTimerSource(queue: self.server)
+                timer.schedule(deadline: .now() + 1, repeating: 1)
+                timer.setEventHandler { [weak self] in self?.look() }
+                timer.resume()
+                self.timer = timer
+            }
+            self.look()
+        }
+    }
+
+    /// `server`. Changes come in bursts: one look after the burst.
+    private func scheduleLook() {
+        guard !lookPending else { return }
+        lookPending = true
+        server.asyncAfter(deadline: .now() + 0.03) { [weak self] in
+            self?.lookPending = false
+            self?.look()
+        }
+    }
+
+    /// `server`.
+    private func look() {
+        let apps = looking
+        guard !apps.isEmpty, let watch else { return }
+        let objects = Set(AudioDevices.processObjects())
+        watch.forget(watchedProcesses.subtracting(objects))
+        for object in objects.subtracting(watchedProcesses) {
+            watch.watch(object, kAudioProcessPropertyIsRunningOutput)
+        }
+        watchedProcesses = objects
+        let own = getpid()
+        let processes = AudioDevices.processes().filter { $0.pid != own }
+        let playing = AppSound.playing(apps, among: processes, responsible: FerryResponsiblePID)
+        queue.async { self.heard(playing, from: apps) }
+    }
+
+    private func heard(_ playing: Set<pid_t>, from apps: Set<pid_t>) {
+        guard !stopped, apps == wanted else { return }
+        let nowOpen = gate.update(playing: !playing.isEmpty, now: uptime())
+        guard nowOpen != open else { return }
+        open = nowOpen
+        if nowOpen {
+            let names = playing.map { NSRunningApplication(processIdentifier: $0)?.localizedName ?? "pid \($0)" }
+            Log.info("audio: \(names.sorted().joined(separator: ", ")) playing")
+        } else {
+            Log.info("audio: the stage's apps have been quiet for \(Int(gate.hold)) s")
+        }
+        reconcile()
+    }
+
+    // MARK: The stream
+
     private func finished(_ target: Set<pid_t>) {
         applied = target
         busy = false
         reconcile()
+        checkStopped()
     }
 
     private func shutDown(_ target: Set<pid_t>) {
@@ -99,8 +229,8 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     private func apply(_ target: Set<pid_t>, content: SCShareableContent?, error: Error?) {
-        // The wanted apps changed while the list was fetched: go for those.
-        guard target == wanted else {
+        // What is wanted changed while the list was fetched: go for that.
+        guard target == self.target else {
             busy = false
             return reconcile()
         }
@@ -208,7 +338,7 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         queue.async {
             guard stream === self.stream else { return }
             self.stream = nil
-            // Started again with the next change of apps.
+            // Started again when the apps, or whether they play, change.
             self.applied = []
         }
     }

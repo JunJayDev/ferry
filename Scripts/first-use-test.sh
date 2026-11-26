@@ -184,7 +184,7 @@ wait_for "$dir" "not s['loginItem']"
 press "$dir" shot after-presses
 echo '{"screenRecording": "granted", "accessibility": "granted"}' > "$dir/facts.json"
 wait_for "$dir" "s['ready']"
-press "$dir" website
+press "$dir" link
 press "$dir" done
 wait_for "$dir" "not s['shown']"
 press "$dir" menu
@@ -200,7 +200,7 @@ HOST=
 grep -E "setup(-test)?:" "$OUT/home/Library/Logs/Ferry/host.log" | tail -40 | cut -c14- > "$dir/log.txt"
 cat "$dir/log.txt"
 for wanted in "would ask the system for screenRecording" "would open x-apple.systempreferences" "would turn the login item on" \
-              "would turn the login item off" "would open https://junjaydev.github.io/ferry/" "setup: done" "would quit and open"; do
+              "would turn the login item off" "would open https://github.com/JunJayDev/ferry/" "setup: done" "would quit and open"; do
     grep -q "$wanted" "$dir/log.txt" || { echo "FAILED: the host's buttons: no \"$wanted\" in $dir/log.txt" >&2; exit 1; }
 done
 
@@ -275,7 +275,7 @@ echo "{\"status\": null, \"hasApp\": true, \"searching\": false, \"lan\": [$MINI
 cat > "$dir/steps.json" <<EOF
 [{"wait": 1.0}, {"press": "choose", "host": "Mac mini"}, {"press": "address"}, {"type": "studio.local"},
  {"press": "connect"}, {"press": "pair"}, {"press": "searchAgain"}, {"press": "openLocalNetwork"},
- {"press": "openTailscale"}, {"press": "checkTailscale"}, {"press": "website"},
+ {"press": "openTailscale"}, {"press": "checkTailscale"}, {"press": "link"},
  {"press": "share"}, {"press": "shareOn"}, {"press": "shareOff"},
  {"state": {"status": "confirming", "code": "123456", "host": "Mac mini"}}, {"press": "cancel"},
  {"state": {"status": "replaced", "hostName": "Mac mini", "address": "mac-mini.local"}}, {"press": "takeBack"},
@@ -287,7 +287,7 @@ grep "picker-test: would" "$dir/home/Library/Logs/Ferry/client.log" | cut -c14- 
 cat "$dir/log.txt"
 for wanted in "would connect to Mac mini at mac-mini.local" "would connect to studio.local" "would pair with studio.local" \
               "would look for hosts again" "would open x-apple.systempreferences" "would open Tailscale" \
-              "would check Tailscale again" "would open https://junjaydev.github.io/ferry/" "would cancel pairing" \
+              "would check Tailscale again" "would open https://github.com/JunJayDev/ferry/" "would cancel pairing" \
               "would connect to mac-mini.local" "would turn sharing on" "would turn sharing off"; do
     grep -q "$wanted" "$dir/log.txt" || { echo "FAILED: the client's buttons: no \"$wanted\" in $dir/log.txt" >&2; exit 1; }
 done

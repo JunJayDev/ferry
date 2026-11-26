@@ -1,0 +1,35 @@
+<p align="right"><sub><b>English</b> · <a href="PRIVACY.zh-CN.md">简体中文</a></sub></p>
+
+# Privacy
+
+Ferry collects no information about you. Its apps have no accounts, send nothing to us and contain no analytics or tracking. This policy says what they keep, and where.
+
+<sub>Updated 27 November 2026</sub>
+
+## Between your devices
+
+Your devices connect to each other, over your local network or over Tailscale. No server of ours is in between, and we never see what you do.
+
+The first time, two devices are paired: both show the same six-digit code, and you allow the pairing on the Mac that has the windows. After that, everything they send each other is encrypted with TLS: the picture, sound, clicks, keys, the clipboard and the microphone.
+
+Ferry Host announces itself on your local network under its Mac's name, so that Ferry can find it. Paired devices know each other's names.
+
+## What stays on your devices
+
+- Pairing keys are files in `~/Library/Application Support/Ferry` that only your user account can read.
+- Settings and the apps' logs also stay on the device. The apps never send them anywhere.
+
+## Permissions
+
+macOS asks you before Ferry can use any of these. Each is used only for what is listed here.
+
+- **Screen & System Audio Recording, Ferry Host:** to capture the windows you bring over, and the sound of their apps.
+- **Accessibility, Ferry Host:** to move those windows and to pass your clicks, scrolling and keys to their apps.
+- **Local Network, all apps:** to find your other devices and connect to them.
+- **Microphone, Ferry:** so that apps on the other Mac can use this Mac's microphone. Ferry turns the microphone on only while one of those apps is recording, and the sound goes only to your other Mac. You can switch this off in the Ferry menu.
+
+To reach a Mac on another network, Ferry can use Tailscale, if you install it. Tailscale is a separate service with its own privacy policy. Ferry's connections stay encrypted with TLS when they pass through it.
+
+## Changes and questions
+
+If this policy changes, this file will change with it, along with the date at the top. To ask about it, [open an issue on GitHub](https://github.com/JunJayDev/ferry/issues).

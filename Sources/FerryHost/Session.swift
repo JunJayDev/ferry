@@ -278,14 +278,20 @@ final class Session {
         closing.dock.stop()
         closing.injector.releaseAll()
         closing.video.stop()
-        closing.audio.stop()
+        // The stage goes, and the host may quit, only once the sound's
+        // stream has stopped (see `AudioCapture.stop`).
+        let done = DispatchGroup()
+        done.enter()
+        closing.audio.stop { done.leave() }
+        done.enter()
         windowQueue.async {
             closing.director.releaseAll()
-            DispatchQueue.main.async {
-                closing.stage.destroy()
-                restoreInputSource()
-                completion?()
-            }
+            done.leave()
+        }
+        done.notify(queue: .main) {
+            closing.stage.destroy()
+            restoreInputSource()
+            completion?()
         }
     }
 

@@ -15,7 +15,7 @@ import FerryKit
 ///                "sharing": true, "sharingReady": false}}
 ///     {"press": "connect" | "pair" | "cancel" | "takeBack" | "searchAgain"
 ///               | "openLocalNetwork" | "openTailscale" | "checkTailscale"
-///               | "website" | "shareOn" | "shareOff" | "address" | "tailscale"
+///               | "link" | "shareOn" | "shareOff" | "address" | "tailscale"
 ///               | "share" | "help"}
 ///                                   what that button does; the last four open
 ///                                   or close the address row, the Tailscale
@@ -50,7 +50,7 @@ final class PickerTest {
         model.onOpenTailscale = { Log.info("picker-test: would open Tailscale") }
         model.onCheckTailscale = { Log.info("picker-test: would check Tailscale again") }
         model.onOpenMicrophoneSettings = { Log.info("picker-test: would open microphone settings") }
-        model.onOpenWebsite = { Log.info("picker-test: would open \($0.absoluteString)") }
+        model.onOpenLink = { Log.info("picker-test: would open \($0.absoluteString)") }
         model.onShare = { Log.info("picker-test: would turn sharing \($0 ? "on" : "off")") }
         model.onPull = { Log.info("picker-test: would bring over \($0.id)") }
         model.onRelease = { Log.info("picker-test: would send back \($0.id)") }
@@ -114,7 +114,7 @@ final class PickerTest {
         case "openLocalNetwork": model.onOpenLocalNetworkSettings?()
         case "openTailscale": model.onOpenTailscale?()
         case "checkTailscale": model.onCheckTailscale?()
-        case "website": model.onOpenWebsite?(Website.support)
+        case "link": model.onOpenLink?(FerryLinks.support)
         case "address": model.showingAddress.toggle()
         case "tailscale": model.showingTailscale.toggle()
         case "share": model.showingShare.toggle()

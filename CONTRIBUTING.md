@@ -1,9 +1,8 @@
 # Contributing to Ferry
 
 Bug reports and ideas are welcome. Code contributions are not accepted for
-now: `FerryKit` and `FerryClientKit` are also used in the Ferry app for iPhone
-and iPad, which is not open source, so pull requests that change code cannot
-be merged yet. This may change later.
+now, so pull requests that change code cannot be merged yet. This may change
+later.
 
 ## Issues
 

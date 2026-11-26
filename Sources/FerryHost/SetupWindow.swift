@@ -12,8 +12,8 @@ protocol SetupSystem: AnyObject {
     func ask(_ permission: HostSetup.Permission)
     func openSettings(_ permission: HostSetup.Permission)
     func setLoginItem(_ on: Bool)
-    /// Ferry's website, for getting Ferry onto the other Mac.
-    func openWebsite(_ url: URL)
+    /// Opens a link: Ferry's download, for the other Mac, or its FAQ.
+    func openLink(_ url: URL)
     /// Quits, and opens the app again once it is gone.
     func relaunch()
     /// What this Mac is called in the other Mac's list, and its address.
@@ -60,9 +60,9 @@ final class SetupWindow: NSObject, NSWindowDelegate {
             Log.info("setup: done")
             self?.window?.close()
         }
-        model.onOpenWebsite = { [weak self] url in
+        model.onOpenLink = { [weak self] url in
             Log.info("setup: open \(url.absoluteString)")
-            self?.system.openWebsite(url)
+            self?.system.openLink(url)
         }
     }
 
@@ -189,9 +189,9 @@ final class SetupWindow: NSObject, NSWindowDelegate {
 
     func close() { window?.close() }
 
-    /// For tests: what the Done button, the website button and the "?" do.
+    /// For tests: what the Done button, the download link and the "?" do.
     func pressDone() { model.onDone?() }
-    func pressWebsite() { model.onOpenWebsite?(Website.home) }
+    func pressLink() { model.onOpenLink?(FerryLinks.download) }
     func toggleHelp() {
         model.showingHelp.toggle()
         report()
@@ -255,7 +255,7 @@ final class SetupModel: ObservableObject {
     var onAction: ((HostSetup.Action) -> Void)?
     var onLoginItem: ((Bool) -> Void)?
     var onDone: (() -> Void)?
-    var onOpenWebsite: ((URL) -> Void)?
+    var onOpenLink: ((URL) -> Void)?
 
     init(computerName: String, localHostName: String?) {
         self.computerName = computerName
@@ -366,9 +366,9 @@ struct SetupView: View {
             .padding(18)
             .cardSurface(highlighted: true)
             Button {
-                model.onOpenWebsite?(Website.home)
+                model.onOpenLink?(FerryLinks.download)
             } label: {
-                Label(L("前往官网获取另一台 Mac 所需的 Ferry", "Get Ferry for your other Mac"), systemImage: "arrow.up.right")
+                Label(L("获取另一台 Mac 所需的 Ferry", "Get Ferry for your other Mac"), systemImage: "arrow.up.right")
                     .labelStyle(TrailingIconLabelStyle())
             }
             .buttonStyle(.plain)
@@ -410,7 +410,7 @@ struct SetupView: View {
             HelpLine("minus.circle", L("如果“系统设置”中已打开 Ferry Host，但此处仍提示缺少权限，可能是更新或移动 Ferry 后列表中仍是旧条目。请在列表中选中 Ferry Host，点按“−”移除，再返回此处点按“允许”。", "If Ferry Host is already turned on in System Settings but still shows as missing, the entry may be outdated after updating or moving Ferry. Select Ferry Host in the list, click “−” to remove it, then return here and click “Allow”."))
         }
         HelpLine("network", L("macOS 还会询问是否允许 Ferry Host 查找本地网络上的设备。请点击允许，否则这台 Mac 不会出现在另一台 Mac 的列表中。", "macOS will also ask whether Ferry Host can find devices on the local network. Allow it so this Mac appears in the list on the other Mac."))
-        Link(L("访问 Ferry 支持页面", "Ferry Support"), destination: Website.support)
+        Link(L("访问 Ferry 支持页面", "Ferry Support"), destination: FerryLinks.support)
             .foregroundStyle(MacLook.accent)
     }
 }
@@ -575,7 +575,7 @@ final class RealSetup: SetupSystem {
 
     func setLoginItem(_ on: Bool) { LoginItem.set(on) }
 
-    func openWebsite(_ url: URL) { NSWorkspace.shared.open(url) }
+    func openLink(_ url: URL) { NSWorkspace.shared.open(url) }
 
     func relaunch() { Self.reopen() }
 
@@ -638,7 +638,7 @@ final class RealSetup: SetupSystem {
 /// seeded by a test. Buttons do not reach the system: each logs what it
 /// would do. The window's state goes to `<dir>/state.json` at each check, and
 /// `<dir>/command.json`, `{"seq": 1, "press": "…"}`, presses a button: a
-/// permission's name, `relaunch`, `login`, `done`, `website`, `help` (the
+/// permission's name, `relaunch`, `login`, `done`, `link`, `help` (the
 /// "?" popover, open or closed) or `menu` (the menu's item). A row's `shows`
 /// in `state.json` says what its button area shows: `allow`, `waiting` (just
 /// asked, for `HostSetup.askPatience`), `openSettings`, `reopen`, `allowed`.
@@ -696,7 +696,7 @@ final class MadeUpSetup: SetupSystem {
         Log.info("setup-test: would turn the login item \(on ? "on" : "off")")
     }
 
-    func openWebsite(_ url: URL) {
+    func openLink(_ url: URL) {
         Log.info("setup-test: would open \(url.absoluteString)")
     }
 
@@ -743,7 +743,7 @@ final class MadeUpSetup: SetupSystem {
                 switch press {
                 case "menu": menu()
                 case "done": window.pressDone()
-                case "website": window.pressWebsite()
+                case "link": window.pressLink()
                 case "help": window.toggleHelp()
                 case "login": window.setLoginItem(!facts.startsAtLogin)
                 case "relaunch": window.perform(.relaunch)

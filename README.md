@@ -14,7 +14,7 @@
 
 <p><a href="https://github.com/JunJayDev/ferry/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-en-dark.svg"><img src=".github/assets/download-en-light.svg" alt="Download for Mac" height="52"></picture></a></p>
 
-<p><sub>Free and open source · Requires macOS 15 or later and Apple silicon · <a href="https://junjaydev.github.io/ferry/">Visit the website</a></sub></p>
+<p><sub>Free and open source · Requires macOS 15 or later and Apple silicon</sub></p>
 
 <br>
 
@@ -64,12 +64,6 @@ When you bring over the first window, Ferry Host creates a virtual display on th
 </table>
 
 <p><a href="https://github.com/JunJayDev/ferry/releases/latest"><b>Download for Mac</b></a> · To connect across different networks, install <a href="https://tailscale.com">Tailscale</a> on both Macs and sign in to the same account.</p>
-
-## iPhone and iPad
-
-A separate Ferry app for iPhone and iPad is coming to the App Store. It pairs with any Mac that has window sharing turned on in the same way, and instead of shrinking your Mac screen to fit the phone, your Mac reshapes each window to match the device so text stays about as large as on the Mac. One finger operates the app, two fingers adjust the view, and windows support Picture in Picture. It will be a paid, closed-source app (no price or release date yet).
-
-<img alt="Coming to the App Store" src="https://img.shields.io/badge/Coming%20to%20the%20App%20Store-0b6f86?style=flat-square&logo=apple&logoColor=white">
 
 ## FAQ
 
@@ -141,7 +135,7 @@ The interface is available in English and Chinese. It displays in Chinese when a
 <summary><b>What does Ferry cost?</b></summary>
 <br>
 
-Ferry for Mac is free and open source under the GPL-3.0 license. The upcoming Ferry app for iPhone and iPad will be a paid app on the App Store (no price or release date yet).
+Ferry is free and open source under the GPL-3.0 license.
 
 </details>
 
@@ -160,7 +154,7 @@ Ferry for Mac is free and open source under the GPL-3.0 license. The upcoming Fe
 
 ## Privacy
 
-Ferry requires no accounts, puts no servers of ours between your Macs, and includes no analytics or tracking. All traffic between your Macs is encrypted with TLS, and pairing keys stay on your Mac in files readable only by your user account. [Read the full privacy policy →](https://junjaydev.github.io/ferry/privacy/)
+Ferry requires no accounts, puts no servers of ours between your Macs, and includes no analytics or tracking. All traffic between your Macs is encrypted with TLS, and pairing keys stay on your Mac in files readable only by your user account. [Read the full privacy policy →](PRIVACY.md)
 
 ## Developers
 
@@ -176,6 +170,6 @@ Scripts/build.sh     # build and sign the apps into build/
 
 ## License
 
-Ferry is free software under the [GNU General Public License, version 3](LICENSE). Copyright © 2026 JunJayDev.
+Ferry is free software under the [GNU General Public License, version 3](LICENSE).
 
-<sub>Mac, macOS, iPhone, iPad, and App Store are trademarks of Apple Inc. Tailscale and BlackHole belong to their respective owners. Ferry is not affiliated with them.</sub>
+<sub>Mac, macOS, and App Store are trademarks of Apple Inc. Tailscale and BlackHole belong to their respective owners. Ferry is not affiliated with them.</sub>
