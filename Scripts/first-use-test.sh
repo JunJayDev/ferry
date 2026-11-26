@@ -200,7 +200,7 @@ HOST=
 grep -E "setup(-test)?:" "$OUT/home/Library/Logs/Ferry/host.log" | tail -40 | cut -c14- > "$dir/log.txt"
 cat "$dir/log.txt"
 for wanted in "would ask the system for screenRecording" "would open x-apple.systempreferences" "would turn the login item on" \
-              "would turn the login item off" "would open https://ferry.whyeung.com/" "setup: done" "would quit and open"; do
+              "would turn the login item off" "would open https://junjaydev.github.io/ferry/" "setup: done" "would quit and open"; do
     grep -q "$wanted" "$dir/log.txt" || { echo "FAILED: the host's buttons: no \"$wanted\" in $dir/log.txt" >&2; exit 1; }
 done
 
@@ -287,7 +287,7 @@ grep "picker-test: would" "$dir/home/Library/Logs/Ferry/client.log" | cut -c14- 
 cat "$dir/log.txt"
 for wanted in "would connect to Mac mini at mac-mini.local" "would connect to studio.local" "would pair with studio.local" \
               "would look for hosts again" "would open x-apple.systempreferences" "would open Tailscale" \
-              "would check Tailscale again" "would open https://ferry.whyeung.com/" "would cancel pairing" \
+              "would check Tailscale again" "would open https://junjaydev.github.io/ferry/" "would cancel pairing" \
               "would connect to mac-mini.local" "would turn sharing on" "would turn sharing off"; do
     grep -q "$wanted" "$dir/log.txt" || { echo "FAILED: the client's buttons: no \"$wanted\" in $dir/log.txt" >&2; exit 1; }
 done

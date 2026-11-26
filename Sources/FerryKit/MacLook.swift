@@ -355,7 +355,7 @@ public struct TrailingIconLabelStyle: LabelStyle {
 
 /// Ferry's website, in the language of the interface.
 public enum Website {
-    public static var home: URL { URL(string: L("https://ferry.whyeung.com/zh/", "https://ferry.whyeung.com/"))! }
-    public static var support: URL { URL(string: L("https://ferry.whyeung.com/zh/support/", "https://ferry.whyeung.com/support/"))! }
+    public static var home: URL { URL(string: L("https://junjaydev.github.io/ferry/zh/", "https://junjaydev.github.io/ferry/"))! }
+    public static var support: URL { URL(string: L("https://junjaydev.github.io/ferry/zh/support/", "https://junjaydev.github.io/ferry/support/"))! }
 }
 #endif

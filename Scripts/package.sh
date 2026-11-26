@@ -69,6 +69,10 @@ FERRY_UPDATES=1 FERRY_SIGN_IDENTITY=$IDENTITY Scripts/build.sh
 
 OUT=${FERRY_DIST:-build/dist}
 mkdir -p "$OUT"
+# An appcast from an earlier run is moved aside first: if this run fails
+# before writing its own, an old feed must not sit next to the new disk image
+# looking like this release's.
+[ -f "$OUT/ferry-appcast.xml" ] && mv -f "$OUT/ferry-appcast.xml" "$OUT/ferry-appcast.xml.previous"
 
 sign() { # <path> [codesign options...]
     local path=$1

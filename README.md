@@ -14,7 +14,7 @@
 
 <p><a href="https://github.com/JunJayDev/ferry/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-en-dark.svg"><img src=".github/assets/download-en-light.svg" alt="Download for Mac" height="52"></picture></a></p>
 
-<p><sub>Free and open source · Requires macOS 15 or later and Apple silicon · <a href="https://ferry.whyeung.com/">Visit the website</a></sub></p>
+<p><sub>Free and open source · Requires macOS 15 or later and Apple silicon · <a href="https://junjaydev.github.io/ferry/">Visit the website</a></sub></p>
 
 <br>
 
@@ -160,7 +160,7 @@ Ferry for Mac is free and open source under the GPL-3.0 license. The upcoming Fe
 
 ## Privacy
 
-Ferry requires no accounts, puts no servers of ours between your Macs, and includes no analytics or tracking. All traffic between your Macs is encrypted with TLS, and pairing keys stay on your Mac in files readable only by your user account. [Read the full privacy policy →](https://ferry.whyeung.com/privacy/)
+Ferry requires no accounts, puts no servers of ours between your Macs, and includes no analytics or tracking. All traffic between your Macs is encrypted with TLS, and pairing keys stay on your Mac in files readable only by your user account. [Read the full privacy policy →](https://junjaydev.github.io/ferry/privacy/)
 
 ## Developers
 

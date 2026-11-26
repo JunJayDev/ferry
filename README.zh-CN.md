@@ -14,7 +14,7 @@
 
 <p><a href="https://github.com/JunJayDev/ferry/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-zh-dark.svg"><img src=".github/assets/download-zh-light.svg" alt="下载 Mac 版" height="52"></picture></a></p>
 
-<p><sub>免费且开源 · 需要 macOS 15 或更高版本与 Apple 芯片 · <a href="https://ferry.whyeung.com/zh/">访问官方网站</a></sub></p>
+<p><sub>免费且开源 · 需要 macOS 15 或更高版本与 Apple 芯片 · <a href="https://junjaydev.github.io/ferry/zh/">访问官方网站</a></sub></p>
 
 <br>
 
@@ -160,7 +160,7 @@ Mac 版 Ferry 免费且开源，采用 GPL-3.0 许可证。即将推出的 iPhon
 
 ## 隐私
 
-Ferry 无需账号，在您的 Mac 之间不经过我们的任何服务器，也不包含任何分析或追踪。两台 Mac 之间的所有通信均经 TLS 加密，配对密钥仅保存在您的 Mac 上，且仅您的用户账户可读。 [阅读完整隐私政策 →](https://ferry.whyeung.com/zh/privacy/)
+Ferry 无需账号，在您的 Mac 之间不经过我们的任何服务器，也不包含任何分析或追踪。两台 Mac 之间的所有通信均经 TLS 加密，配对密钥仅保存在您的 Mac 上，且仅您的用户账户可读。 [阅读完整隐私政策 →](https://junjaydev.github.io/ferry/zh/privacy/)
 
 ## 开发者
 

@@ -24,8 +24,9 @@ What it reads, all under website/:
     site.json       the address the site is published at, the version on the
                     download buttons, the three download links, the GitHub
                     repository and the support email. A download link may
-                    hold {version}. A link left empty shows "not available
-                    yet" in its place, or is left out.
+                    hold {version}; an empty version is the one in
+                    Support/Release.conf. A link left empty shows "not
+                    available yet" in its place, or is left out.
     static/         copied as it is.
 
 For a test, FERRY_SITE_JSON names another site.json and FERRY_SITE_OUT
@@ -49,6 +50,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "website"
 OUT = Path(os.environ.get("FERRY_SITE_OUT") or ROOT / "build" / "site")
 CONFIG = Path(os.environ.get("FERRY_SITE_JSON") or SOURCE / "site.json")
+RELEASE = ROOT / "Support" / "Release.conf"
 
 # The page's languages: its code in copy.json, the lang attribute, the folder
 # it is built into, and its own name for the link that leads to it.
@@ -156,6 +158,11 @@ def render(template, page, language, copy, site):
 def build():
     copy = json.loads((SOURCE / "copy.json").read_text())
     site = json.loads(CONFIG.read_text())
+    if not site["version"]:
+        found = re.search(r"^FERRY_VERSION=\$\{FERRY_VERSION:-([^}]+)\}", RELEASE.read_text(), re.M)
+        if not found:
+            fail(f"site.json has no version and {RELEASE.name} has no FERRY_VERSION")
+        site["version"] = found.group(1)
     layout = (SOURCE / "template.html").read_text()
     if not site["base"].endswith("/"):
         fail("site.json: base must end in a slash")
