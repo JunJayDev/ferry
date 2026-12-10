@@ -141,6 +141,19 @@ struct ServerWindow {
         return list.compactMap(ServerWindow.init(info:))
     }
 
+    /// Whether a click at `point` (global) would land on the desktop: no
+    /// window there, nor within `margin` points of one (a window's edge can
+    /// be taken a little outside it). The pointer's own window does not
+    /// count. A click on the wallpaper makes macOS 14 and later push every
+    /// window aside to show the desktop, which it does unless turned off.
+    static func desktop(at point: CGPoint, margin: CGFloat = 0) -> Bool {
+        let cursor = Int(CGWindowLevelForKey(.cursorWindow))
+        return !onScreen().contains { window in
+            window.layer >= 0 && window.layer < cursor && window.alpha > 0.01
+                && window.bounds.insetBy(dx: -margin, dy: -margin).contains(point)
+        }
+    }
+
     static func lookup(_ id: CGWindowID) -> ServerWindow? {
         guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]] else { return nil }
         return list.first.flatMap(ServerWindow.init(info:))

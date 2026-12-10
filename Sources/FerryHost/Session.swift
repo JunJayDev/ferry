@@ -14,6 +14,9 @@ final class Session {
     private let queue = DispatchQueue(label: "ferry.session", qos: .userInteractive)
     /// Accessibility calls can block on a busy app; they get their own queue.
     private let windowQueue = DispatchQueue(label: "ferry.windows", qos: .userInitiated)
+    /// Listing the apps this Mac could open, drawing their icons and waiting
+    /// for one to show a window take long: not on the windows' queue.
+    private let launchQueue = DispatchQueue(label: "ferry.apps", qos: .userInitiated)
     private(set) var clientName: String?
     private var clientVersion = 0
     /// The client pulls the windows handed over to it (`Hello.handOver`).
@@ -36,11 +39,14 @@ final class Session {
         let shapes: WindowShapes
         let audio: AudioCapture
         let dock: DockKeeper
+        let pointer: PointerGuard
     }
     private var active: Active?
     /// Whether the client wants the sound, and the processes owning windows on
     /// the stage, whose apps it comes from. Session queue.
     private var soundWanted = false
+    /// The client's caps on the pictures. Session queue.
+    private var videoLimits = VideoLimits()
     private var stageApps: Set<pid_t> = []
     private let cursor = CursorTracker()
     private let previews = WindowPreviews()
@@ -204,9 +210,15 @@ final class Session {
             stage.pointerMargin = DockKeeper.margin
             let dock = DockKeeper(stage: stage, windowsBefore: windowsBefore)
             dock.start()
+            let pointer = PointerGuard(stage: stage)
+            pointer.start()
             let created = Active(stage: stage, director: director, video: video,
-                                 injector: Injector(stage: stage), shapes: shapes, audio: audio, dock: dock)
-            self.queue.sync { self.active = created }
+                                 injector: Injector(stage: stage, pointer: pointer), shapes: shapes, audio: audio, dock: dock,
+                                 pointer: pointer)
+            self.queue.sync {
+                self.active = created
+                video.limit(self.videoLimits)
+            }
             self.emptySince = uptime()
 
             // Before anything that refers to the stage.
@@ -276,6 +288,7 @@ final class Session {
             return
         }
         closing.dock.stop()
+        closing.pointer.stop()
         closing.injector.releaseAll()
         closing.video.stop()
         // The stage goes, and the host may quit, only once the sound's
@@ -371,6 +384,9 @@ final class Session {
             active?.video.requestKeyframe()
         case .videoDelay(let seconds):
             active?.video.clientDelay(seconds)
+        case .videoLimits(let limits):
+            videoLimits = limits
+            active?.video.limit(limits)
         case .audio(let enabled):
             Log.info("session: sound \(enabled ? "on" : "off")")
             soundWanted = enabled
@@ -390,6 +406,22 @@ final class Session {
                 let icon = NSRunningApplication(processIdentifier: pid)?.icon
                 guard let png = WindowDirector.iconPNG(icon, side: min(max(side, 16), 1024)) else { return }
                 self.connection.send(HostMessage.appIcon(AppIcon(pid: pid, png: png)))
+            }
+        case .listApps:
+            launchQueue.async { self.connection.send(HostMessage.appList(AppLauncher.catalog())) }
+        case .requestLaunchIcons(let paths, let side):
+            launchQueue.async {
+                // Only of the apps in the list, not of any file a client names.
+                let listed = Set(AppLauncher.catalog().map(\.path))
+                for path in paths where listed.contains(path) {
+                    guard let png = AppLauncher.icon(path: path, side: min(max(side, 16), 256)) else { continue }
+                    self.connection.send(HostMessage.launchIcon(LaunchIcon(path: path, png: png)))
+                }
+            }
+        case .openApp(let path):
+            lastInput = uptime()
+            AppLauncher.open(path: path, queue: launchQueue) { opened in
+                self.connection.send(HostMessage.appOpened(opened))
             }
         case .ping(let id, let clientTime):
             connection.send(HostMessage.pong(id: id, clientTime: clientTime, hostTime: uptime()))
@@ -459,6 +491,8 @@ final class Session {
         clientVersion = hello.version
         takesHandOver = hello.handOver == true
         clientDisplays = hello.displays ?? []
+        let limits = hello.video ?? VideoLimits()
+        queue.async { self.videoLimits = limits }
         if let language = hello.language { clientChinese = language == "zh" }
         onChange?()
         // An older client is served as before: nothing it sends or expects
@@ -479,7 +513,8 @@ final class Session {
             hostName: Host.current().localizedName ?? "Mac",
             screenRecording: Permissions.screenRecording,
             accessibility: Permissions.accessibility,
-            tailscaleAddress: RemoteAccess.tailscaleAddress, appIcons: true, desktop: true, handOver: true)))
+            tailscaleAddress: RemoteAccess.tailscaleAddress, appIcons: true, desktop: true, handOver: true, apps: true,
+            videoLimits: true)))
         // An older client would not understand it.
         guard hello.version >= Ferry.microphoneVersion else { return }
         let state = microphone.facts.state

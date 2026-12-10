@@ -29,6 +29,9 @@ public final class RemoteSession {
         case unreachable
         /// No such name.
         case unknownName
+        /// The system does not let this app use the local network: the
+        /// device's settings have it switched off for this app.
+        case localNetworkDenied
         /// The host does not accept this device's key (any more).
         case keyRejected
         /// It was up and then was not.
@@ -70,6 +73,9 @@ public final class RemoteSession {
     public var onStage: ((StageInfo?) -> Void)?
     public var onWindowList: (([WindowInfo], [AppIcon]) -> Void)?
     public var onAppIcon: ((AppIcon) -> Void)?
+    public var onAppList: (([LaunchableApp]) -> Void)?
+    public var onLaunchIcon: ((LaunchIcon) -> Void)?
+    public var onAppOpened: ((AppOpened) -> Void)?
     public var onDesktop: ((HostDesktop) -> Void)?
     public var onPulled: ((UInt32, Bool, String?) -> Void)?
     /// A window pushed against the host's edge that faces this Mac.
@@ -206,6 +212,7 @@ public final class RemoteSession {
         case NWError.posix(let code) where [.ETIMEDOUT, .EHOSTUNREACH, .ENETUNREACH, .EHOSTDOWN, .ENETDOWN].contains(code):
             return .unreachable
         case NWError.tls: return .keyRejected
+        case NWError.dns(let code) where code == DNSServiceErrorType(kDNSServiceErr_PolicyDenied): return .localNetworkDenied
         case NWError.dns: return .unknownName
         default: return .dropped
         }
@@ -309,6 +316,13 @@ public final class RemoteSession {
             DispatchQueue.main.async { self.onPreview?(preview) }
         case .appIcon(let icon):
             DispatchQueue.main.async { self.onAppIcon?(icon) }
+        case .appList(let apps):
+            DispatchQueue.main.async { self.onAppList?(apps) }
+        case .launchIcon(let icon):
+            DispatchQueue.main.async { self.onLaunchIcon?(icon) }
+        case .appOpened(let opened):
+            Log.info("net: the host opened \(opened.path): window \(opened.windowID.map(String.init) ?? "none")\(opened.failure.map { ", " + $0 } ?? "")")
+            DispatchQueue.main.async { self.onAppOpened?(opened) }
         case .desktop(let desktop):
             Log.info("net: the host's desktop is \(desktop.box.cgRect), its own displays \(desktop.own.cgRect)")
             DispatchQueue.main.async { self.onDesktop?(desktop) }

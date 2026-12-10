@@ -52,4 +52,19 @@ final class RateControlTests: XCTestCase {
         for step in 1...60 { _ = rate.update(congested: true, delivered: 100_000, now: Double(step) * 2) }
         XCTAssertEqual(rate.backlogLimit, 40_000)
     }
+
+    func testACapTakesHoldAtOnceAndLiftingItClimbsBack() {
+        var rate = RateControl(ceiling: 40_000_000, floor: 1_500_000, now: 0)
+        rate.setCeiling(10_000_000, now: 1)
+        XCTAssertEqual(rate.target, 10_000_000)
+        for step in 1...20 { _ = rate.update(congested: false, delivered: 10_000_000, now: 1 + Double(step) * 2) }
+        XCTAssertEqual(rate.target, 10_000_000)
+        rate.setCeiling(40_000_000, now: 50)
+        XCTAssertEqual(rate.target, 10_000_000)
+        for step in 1...20 { _ = rate.update(congested: false, delivered: 40_000_000, now: 50 + Double(step) * 2) }
+        XCTAssertEqual(rate.target, 40_000_000)
+        // Never under the floor, whatever the cap.
+        rate.setCeiling(100_000, now: 100)
+        XCTAssertEqual(rate.target, 1_500_000)
+    }
 }

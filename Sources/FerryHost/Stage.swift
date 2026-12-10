@@ -25,6 +25,8 @@ final class Stage {
     /// accessibility use.
     var origin: CGPoint { CGDisplayBounds(displayID).origin }
     var bounds: CGRect { CGDisplayBounds(displayID) }
+    /// The stage and, while there is one, the decoy: Ferry's displays.
+    var displayIDs: [CGDirectDisplayID] { [displayID] + (decoy.map { [$0.displayID] } ?? []) }
     var pixelWidth: Int { Int((size.width * scale).rounded()) }
     var pixelHeight: Int { Int((size.height * scale).rounded()) }
 

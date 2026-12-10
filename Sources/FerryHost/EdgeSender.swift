@@ -309,7 +309,7 @@ final class EdgeSender {
         let number = Int64(CGEventSource.counterForEventType(.hidSystemState, eventType: .leftMouseDown))
         guard let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else { return }
         up.setIntegerValueField(.mouseEventNumber, value: number)
-        up.post(tap: .cghidEventTap)
+        up.postAsFerry()
         Log.info("edge: ended macOS's drag (press \(number))")
     }
 

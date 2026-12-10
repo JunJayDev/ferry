@@ -36,6 +36,18 @@ final class PickerModel: ObservableObject {
     /// turned this Mac away with a reason (missing permissions there).
     @Published var failureCanPair = true
     @Published var pulling: UInt32?
+    /// The apps the other Mac could open, running or not, in the order of
+    /// their names. Empty for a host that does not say.
+    @Published var apps: [LaunchableApp] = []
+    /// Their icons, by where each app is on the other Mac.
+    @Published var appIcons: [String: NSImage] = [:]
+    /// The app being opened on the other Mac, until its window is here.
+    @Published var opening: String?
+    /// What the list shows of the other Mac while nothing is searched for:
+    /// its open windows, or the apps it could open. Under the windows the
+    /// apps were out of sight below everything that is open there.
+    enum Scope: String { case windows, apps }
+    @Published var scope = Scope.windows
     /// Ferry Hosts on this network, and which of them this Mac is paired with.
     @Published var hosts: [DiscoveredHost] = []
     @Published var pairedIDs: Set<String> = []
@@ -94,6 +106,8 @@ final class PickerModel: ObservableObject {
 
     var onPull: ((WindowInfo) -> Void)?
     var onRelease: ((WindowInfo) -> Void)?
+    /// Opens an app on the other Mac and fetches its window.
+    var onOpenApp: ((LaunchableApp) -> Void)?
     var onConnect: ((String) -> Void)?
     var onChoose: ((DiscoveredHost) -> Void)?
     /// Leaves the connected Mac for the list of Macs.
@@ -166,6 +180,23 @@ final class PickerModel: ObservableObject {
         return order
             .sorted { (byApp[$0]?.first?.app ?? "").localizedCaseInsensitiveCompare(byApp[$1]?.first?.app ?? "") == .orderedAscending }
             .flatMap { byApp[$0] ?? [] }
+    }
+
+    /// The apps the search lets through.
+    var shownApps: [LaunchableApp] {
+        let needle = search.trimmingCharacters(in: .whitespaces)
+        return needle.isEmpty ? apps : apps.filter { $0.matches(needle) }
+    }
+}
+
+/// The texts of the part of the list that opens apps on the other Mac.
+enum LaunchCopy {
+    static var heading: String { L("另一台 Mac 上的 App", "Apps on the Other Mac") }
+    static func tooltip(_ name: String) -> String { L("在另一台 Mac 上打开“\(name)”，并将窗口移到这台 Mac", "Open \(name) on the other Mac and bring its window to this Mac") }
+    static var noMatches: String { L("没有匹配的 App 或窗口。", "No matching apps or windows.") }
+    static func noWindow(_ name: String) -> String { L("“\(name)”已在另一台 Mac 上打开，但未显示可移到这台 Mac 的窗口。", "\(name) opened on the other Mac, but it did not show a window that could be brought to this Mac.") }
+    static func failed(_ name: String, reason: String) -> String {
+        reason.isEmpty ? L("无法在另一台 Mac 上打开“\(name)”。", "Could not open \(name) on the other Mac.") : L("无法在另一台 Mac 上打开“\(name)”。\(reason)", "Could not open \(name) on the other Mac. \(reason)")
     }
 }
 
@@ -954,26 +985,52 @@ private struct WindowList: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            searchField
+            HStack(spacing: 12) {
+                searchField
+                // Only for a host that says which apps it could open.
+                if !model.apps.isEmpty {
+                    Picker(selection: $model.scope) {
+                        Text(L("窗口", "Windows")).tag(PickerModel.Scope.windows)
+                        Text(L("App", "Apps")).tag(PickerModel.Scope.apps)
+                    } label: {
+                        EmptyView()
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.large)
+                    .fixedSize()
+                    // A search shows both.
+                    .disabled(!model.search.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
                 .padding(.horizontal, Self.gutter)
                 .padding(.top, Self.gap)
                 .padding(.bottom, Self.gap)
-            let shown = model.shownWindows
-            if shown.isEmpty {
+            // A search looks through both; otherwise the one chosen beside
+            // the search field.
+            let searching = !model.search.trimmingCharacters(in: .whitespaces).isEmpty
+            let shown = searching || model.scope == .windows || model.apps.isEmpty ? model.shownWindows : []
+            let apps = searching || model.scope == .apps ? model.shownApps : []
+            if shown.isEmpty && apps.isEmpty {
                 Spacer()
-                if model.windows.isEmpty {
+                if !searching {
                     ContentUnavailableView(L("另一台 Mac 上没有打开的窗口。", "No open windows on the other Mac."), systemImage: "macwindow")
-                } else {
+                } else if model.apps.isEmpty {
                     ContentUnavailableView(L("没有匹配的窗口。", "No matching windows."), systemImage: "magnifyingglass")
+                } else {
+                    ContentUnavailableView(LaunchCopy.noMatches, systemImage: "magnifyingglass")
                 }
                 Spacer()
             } else {
                 ScrollView {
-                    Group {
-                        switch model.listStyle {
-                        case .grid: grid(shown)
-                        case .list: list(shown)
+                    VStack(spacing: Self.gap) {
+                        if !shown.isEmpty {
+                            switch model.listStyle {
+                            case .grid: grid(shown)
+                            case .list: list(shown)
+                            }
                         }
+                        if !apps.isEmpty { launcher(apps, heading: searching) }
                     }
                     .padding(.horizontal, Self.gutter)
                     .padding(.bottom, Self.gutter)
@@ -1042,6 +1099,43 @@ private struct WindowList: View {
                                   action: { model.onPull?(window) },
                                   release: { model.onRelease?(window) })
                             .frame(height: Self.rowHeight)
+                    }
+                }
+                .padding(WindowRow.cardPadding)
+                .cardSurface()
+            }
+        }
+    }
+
+    /// The other Mac's apps: a click opens one there and brings its window
+    /// here. Icons with their names under them where windows are pictures,
+    /// rows in a card where they are rows. With a heading under the windows
+    /// a search found.
+    private func launcher(_ apps: [LaunchableApp], heading: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if heading {
+                Text(LaunchCopy.heading)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, WindowRow.cardPadding + WindowRow.inset)
+                    .padding(.top, 4)
+            }
+            switch model.listStyle {
+            case .grid:
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84, maximum: 120), spacing: 8, alignment: .top)], spacing: 12) {
+                    ForEach(apps) { app in
+                        AppTile(app: app, icon: model.appIcons[app.path], busy: model.opening == app.path) {
+                            model.onOpenApp?(app)
+                        }
+                    }
+                }
+            case .list:
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 0)], spacing: 0) {
+                    ForEach(apps) { app in
+                        AppRow(app: app, icon: model.appIcons[app.path], busy: model.opening == app.path) {
+                            model.onOpenApp?(app)
+                        }
+                        .frame(height: Self.rowHeight)
                     }
                 }
                 .padding(WindowRow.cardPadding)
@@ -1196,6 +1290,89 @@ private struct WindowRow: View {
         .help(window.title.isEmpty ? window.app : window.app + " — " + window.title)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(window.title.isEmpty ? window.app : window.app + ", " + window.title)
+    }
+}
+
+/// One app the other Mac could open, among the pictures: its icon, its name
+/// under it.
+private struct AppTile: View {
+    let app: LaunchableApp
+    let icon: NSImage?
+    let busy: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                AppGlyph(icon: icon, side: 48)
+                    .opacity(busy ? 0.35 : 1)
+                    .overlay { if busy { ProgressView().controlSize(.small) } }
+                Text(app.name)
+                    .font(.system(size: 11))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2, reservesSpace: true)
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(hovering ? MacLook.accent.opacity(0.10) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CardButtonStyle())
+        .onHover { hovering = $0 }
+        .help(LaunchCopy.tooltip(app.name))
+        .accessibilityLabel(app.name)
+    }
+}
+
+/// The same app among the rows.
+private struct AppRow: View {
+    let app: LaunchableApp
+    let icon: NSImage?
+    let busy: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                AppGlyph(icon: icon, side: 18)
+                Text(app.name)
+                    .font(.system(size: 13))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 8)
+                if busy { ProgressView().controlSize(.small) }
+            }
+            .padding(.horizontal, WindowRow.inset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(hovering ? MacLook.accent.opacity(0.10) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(LaunchCopy.tooltip(app.name))
+        .accessibilityLabel(app.name)
+    }
+}
+
+/// An app's icon, or its place until the icon has come.
+private struct AppGlyph: View {
+    let icon: NSImage?
+    let side: CGFloat
+
+    var body: some View {
+        if let icon {
+            Image(nsImage: icon).resizable().interpolation(.high).frame(width: side, height: side)
+        } else {
+            RoundedRectangle(cornerRadius: side * 0.22, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+                .padding(side * 0.08)
+                .frame(width: side, height: side)
+        }
     }
 }
 

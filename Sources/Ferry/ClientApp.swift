@@ -103,6 +103,12 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
     private let dockTiles = DockTiles()
     /// Whether the connected host sends app icons in the Dock's size.
     private var hostSendsAppIcons = false
+    /// Whether the connected host lists the apps it could open, and opens them.
+    private var hostListsApps = false
+    /// The apps whose icons have been asked of the host.
+    private var launchIconsAsked: Set<String> = []
+    /// The window of the app being opened, once the host has named it.
+    private var openingWindow: UInt32?
     private lazy var audio = AudioPlayer(muted: options.mute, volume: options.volume)
     private lazy var microphone: MicrophoneSender = {
         // `defaults write com.whyeung.ferry microphoneVoiceProcessing -bool false`
@@ -167,6 +173,7 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         Sharing.restartIfOutdated()
         picker.address = address
         picker.onPull = { [weak self] window in self?.pull(window) }
+        picker.onOpenApp = { [weak self] app in self?.open(app) }
         picker.onRelease = { [weak self] window in self?.release(windowID: window.id) }
         picker.onConnect = { [weak self] address in
             guard let self else { return }
@@ -365,6 +372,15 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
                 self.failuresInARow = 0
                 self.retrying = false
                 self.hostSendsAppIcons = welcome.appIcons == true
+                // Another Mac has other apps, at other places.
+                if self.picker.hostName != welcome.hostName || welcome.apps != true {
+                    self.picker.apps = []
+                    self.picker.appIcons = [:]
+                    self.launchIconsAsked = []
+                }
+                self.hostListsApps = welcome.apps == true
+                self.picker.opening = nil
+                self.openingWindow = nil
                 self.picker.hostName = welcome.hostName
                 self.picker.status = .ready
                 // The host learns from the pointer's crossings which side of
@@ -383,6 +399,7 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
                 self.refreshHosts()
                 session.send(.audio(enabled: self.playSound || self.options.mute))
                 session.send(.listWindows)
+                if self.hostListsApps { session.send(.listApps) }
                 self.picker.previews = [:]
                 self.askForPreviews(force: true)
                 self.startRefreshing()
@@ -476,9 +493,36 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             self.picker.previews[preview.windowID] = image
         }
         session.onAppIcon = { [weak self] icon in self?.dockTiles.setIcon(icon.png, for: icon.pid) }
+        session.onAppList = { [weak self, weak session] apps in
+            guard let self, let session, self.session === session else { return }
+            self.picker.apps = apps
+            // Icons once per app: they are as large as all the rest together.
+            let missing = apps.map(\.path).filter { self.launchIconsAsked.insert($0).inserted }
+            if !missing.isEmpty { session.send(.requestLaunchIcons(paths: missing, side: 96)) }
+        }
+        session.onLaunchIcon = { [weak self, weak session] icon in
+            guard let self, let session, self.session === session, let image = NSImage(data: icon.png) else { return }
+            self.picker.appIcons[icon.path] = image
+        }
+        session.onAppOpened = { [weak self, weak session] opened in
+            guard let self, let session, self.session === session, self.picker.opening == opened.path else { return }
+            let name = self.picker.apps.first { $0.path == opened.path }?.name ?? ""
+            if let id = opened.windowID {
+                // The app's row stays busy until the window is here.
+                self.openingWindow = id
+                self.pull(id: id, label: name)
+            } else {
+                self.picker.opening = nil
+                self.picker.notice = opened.failure.map { LaunchCopy.failed(name, reason: $0) } ?? LaunchCopy.noWindow(name)
+            }
+        }
         session.onPulled = { [weak self] id, ok, message in
             guard let self else { return }
             self.picker.pulling = nil
+            if id == self.openingWindow {
+                self.openingWindow = nil
+                self.picker.opening = nil
+            }
             if ok {
                 self.pulled.insert(id)
                 self.picker.notice = nil
@@ -611,22 +655,47 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
     }
 
     func pull(_ window: WindowInfo, focus: Bool = true) {
+        pull(id: window.id, label: "\(window.app) — \(window.title)", focus: focus)
+    }
+
+    /// Opens an app on the other Mac. Its answer names the window to fetch
+    /// (`onAppOpened`).
+    private func open(_ app: LaunchableApp) {
+        // One at a time: the row that was clicked shows it is busy.
+        guard picker.opening == nil, let session else { return }
+        Log.info("app: opening \(app.path) on the host")
+        picker.opening = app.path
+        picker.notice = nil
+        session.send(.openApp(path: app.path))
+        // An answer that never comes must not leave the list waiting.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self, weak session] in
+            guard let self, self.session === session, self.picker.opening == app.path, self.openingWindow == nil else { return }
+            self.picker.opening = nil
+            self.picker.notice = LaunchCopy.noWindow(app.name)
+        }
+    }
+
+    private func pull(id: UInt32, label: String, focus: Bool = true) {
         // Already here: just bring it forward.
-        if focus, let mirrored = manager?.window(id: window.id) {
+        if focus, let mirrored = manager?.window(id: id) {
             if mirrored.isMiniaturized { mirrored.deminiaturize(nil) }
             mirrored.makeKeyAndOrderFront(nil)
             pickerWindow?.orderOut(nil)
+            if id == openingWindow {
+                openingWindow = nil
+                picker.opening = nil
+            }
             return
         }
-        Log.info("app: pulling \(window.id) \(window.app) — \(window.title)")
-        picker.pulling = window.id
+        Log.info("app: pulling \(id) \(label)")
+        picker.pulling = id
         // Remote windows appear on the screen the list is on. Once a stage
         // exists it stays on the screen it was made for.
         if manager == nil {
             stageScreen = pickerWindow?.screen ?? NSScreen.main ?? NSScreen.screens[0]
         }
         guard let screen = stageScreen else { return }
-        session?.send(.pull(windowID: window.id, focus: focus, screen: Self.screenInfo(screen)))
+        session?.send(.pull(windowID: id, focus: focus, screen: Self.screenInfo(screen)))
     }
 
     private static func screenInfo(_ screen: NSScreen) -> ScreenInfo {
@@ -740,6 +809,8 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         }
         refreshSettings()
         session?.send(.listWindows)
+        // An app installed or removed there since the list was last up.
+        if hostListsApps { session?.send(.listApps) }
         askForPreviews(force: true)
         if options.quiet {
             pickerWindow?.orderFrontRegardless()
@@ -1050,6 +1121,10 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             "settingsWindow": settingsWindowShown != nil,
             "pickerTitle": pickerWindow.map { [$0.title, $0.subtitle, $0.toolbar?.isVisible == true ? "toolbar" : "no toolbar"] } ?? [],
             "listStyle": picker.listStyle.rawValue,
+            "apps": picker.apps.map(\.name),
+            "appIcons": picker.appIcons.count,
+            "opening": picker.opening ?? "",
+            "notice": picker.notice ?? "",
             "dockTiles": dockTiles.summary,
             "handle": manager?.handle.state ?? [:],
             "minimized": manager?.minimizedDescription ?? [],

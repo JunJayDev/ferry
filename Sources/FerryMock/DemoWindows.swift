@@ -3,6 +3,8 @@ import AppKit
 // What `--demo` serves instead of the test windows: four windows that
 // look like ordinary Mac apps (Notes, Terminal, Calculator, TextEdit), for
 // pictures of the client such as the README's animation.
+// All but Calculator take the size a client lays them out to, as the apps'
+// own windows do.
 //
 // Each window is a real AppKit window that is never shown: its frame view,
 // title bar and toolbar included, is drawn once into a picture at twice its
@@ -85,14 +87,31 @@ final class DemoWindows {
     }
 
     /// The window at twice its size, as the front window (`active`) or one
-    /// behind it.
-    func picture(_ id: UInt32, active: Bool) -> CGImage? {
-        let key = "\(id)-\(active)"
+    /// behind it. `size`: the whole window's, title bar included, when it
+    /// was asked for another than its own (a client lays it out to fit).
+    func picture(_ id: UInt32, active: Bool, size: CGSize? = nil) -> CGImage? {
+        var wanted = size.map { CGSize(width: $0.width.rounded(), height: $0.height.rounded()) }
+        if let own = pictures["\(id)-false"], wanted == CGSize(width: Double(own.width) / 2, height: Double(own.height) / 2) {
+            wanted = nil
+        }
+        let key = wanted.map { "\(id)-\(active)-\(Int($0.width))x\(Int($0.height))" } ?? "\(id)-\(active)"
         if let image = pictures[key] { return image }
         guard let app = app(id) else { return nil }
-        let image = render(app, active: active)
+        // A window dragged to many sizes leaves many pictures; its own stay.
+        if pictures.count > 48 { pictures = pictures.filter { $0.key.split(separator: "-").count == 2 } }
+        let image = render(app, active: active, size: wanted)
         pictures[key] = image
         return image
+    }
+
+    /// Whether the window can be made larger or smaller, as its app's can:
+    /// Calculator's cannot.
+    func resizable(_ id: UInt32) -> Bool { app(id)?.pid != 23 }
+
+    /// The smallest whole window the app allows.
+    func minimumSize(_ id: UInt32) -> CGSize {
+        guard resizable(id) else { return windowSize(id) }
+        return app(id)?.pid == 21 ? CGSize(width: 420, height: 300) : CGSize(width: 320, height: 200)
     }
 
     /// Writes every window's pictures, front and behind (`<id>-active.png`,
@@ -140,15 +159,19 @@ final class DemoWindows {
         override var isMainWindow: Bool { true }
     }
 
-    private func render(_ app: DemoApp, active: Bool) -> CGImage? {
+    private func render(_ app: DemoApp, active: Bool, size: CGSize?) -> CGImage? {
         let window: NSWindow
         switch app.pid {
-        case 21: window = notes(app)
+        case 21: window = notes(app, width: size?.width)
         case 22: window = terminal(app)
         case 23: window = calculator(app)
         default: window = textEdit(app)
         }
-        window.setContentSize(app.size)
+        if let size {
+            window.setFrame(NSRect(origin: .zero, size: size), display: false)
+        } else {
+            window.setContentSize(app.size)
+        }
         guard let frameView = window.contentView?.superview else { return nil }
         frameView.layoutSubtreeIfNeeded()
         let size = frameView.bounds.size
@@ -212,7 +235,8 @@ final class DemoWindows {
 
     private let toolbars = Toolbars()
 
-    private func notes(_ app: DemoApp) -> NSWindow {
+    /// Narrower than `width` Notes folds its folders away, as it does.
+    private func notes(_ app: DemoApp, width: CGFloat?) -> NSWindow {
         let window = window(app, style: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], dark: dark)
         let split = NSSplitViewController()
         let folders = NSSplitViewItem(sidebarWithViewController: controller(NotesFolders()))
@@ -221,6 +245,7 @@ final class DemoWindows {
         let list = NSSplitViewItem(contentListWithViewController: controller(NotesList()))
         list.minimumThickness = 186
         list.maximumThickness = 186
+        folders.isCollapsed = (width ?? .infinity) < 700
         split.addSplitViewItem(folders)
         split.addSplitViewItem(list)
         split.addSplitViewItem(NSSplitViewItem(viewController: controller(NoteBody())))

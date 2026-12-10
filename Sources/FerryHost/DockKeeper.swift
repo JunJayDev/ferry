@@ -115,7 +115,7 @@ final class DockKeeper {
             guard let event = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point,
                                       mouseButton: .left) else { return }
             event.setIntegerValueField(.mouseEventDeltaY, value: dy)
-            event.post(tap: .cghidEventTap)
+            event.postAsFerry()
         }
         move(to: CGPoint(x: edge.x, y: edge.y - 40), dy: 0)
         for _ in 0..<24 {

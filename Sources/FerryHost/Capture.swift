@@ -19,9 +19,34 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Dock should never be there (see `DockKeeper`); if it is, for the
     /// moment it takes to call it back, it is not in the picture, over the
     /// bottom of every window.
-    static func filter(for display: SCDisplay, in content: SCShareableContent) -> SCContentFilter {
-        let dock = content.applications.filter { $0.bundleIdentifier == "com.apple.dock" }
-        return SCContentFilter(display: display, excludingApplications: dock, exceptingWindows: [])
+    ///
+    /// `leaving`: apps whose floating windows are on the stage without
+    /// belonging to any window there (see `WindowDirector.overlayApps`).
+    static func filter(for display: SCDisplay, in content: SCShareableContent,
+                       leaving: Set<pid_t> = []) -> SCContentFilter {
+        let left = content.applications.filter { $0.bundleIdentifier == "com.apple.dock" || leaving.contains($0.processID) }
+        return SCContentFilter(display: display, excludingApplications: left, exceptingWindows: [])
+    }
+
+    /// Apps left out of the picture now. Capture queue.
+    private var leaving: Set<pid_t> = []
+
+    /// Leaves these apps out of the picture from now on. Any queue.
+    func leaveOut(_ pids: Set<pid_t>) {
+        queue.async {
+            guard pids != self.leaving else { return }
+            self.leaving = pids
+            guard let stream = self.stream else { return }
+            SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { content, _ in
+                self.queue.async {
+                    guard pids == self.leaving, self.stream === stream, let content,
+                          let display = content.displays.first(where: { $0.displayID == self.stage.displayID }) else { return }
+                    stream.updateContentFilter(Self.filter(for: display, in: content, leaving: pids)) { error in
+                        if let error { Log.error("capture: could not change what is left out: \(error)") }
+                    }
+                }
+            }
+        }
     }
 
     init(stage: Stage, fps: Int) {
@@ -55,7 +80,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
                 }
                 return
             }
-            let filter = Self.filter(for: display, in: content)
+            let filter = Self.filter(for: display, in: content, leaving: self.leaving)
             Log.info("capture: stage listed at \(display.frame), filter rect \(filter.contentRect), scale \(filter.pointPixelScale)")
             let config = SCStreamConfiguration()
             config.width = self.stage.pixelWidth

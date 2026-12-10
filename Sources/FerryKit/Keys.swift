@@ -18,6 +18,8 @@ public enum MacKey {
     public static let right: UInt16 = 124
     public static let down: UInt16 = 125
     public static let up: UInt16 = 126
+    /// F1 to F12.
+    public static let functionKeys: [UInt16] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
 
     public static let command: UInt16 = 55
     public static let shift: UInt16 = 56

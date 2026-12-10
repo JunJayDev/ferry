@@ -28,8 +28,7 @@ final class MirrorWindow: NSWindow {
         animationBehavior = .none
         isMovable = false
         acceptsMouseMovedEvents = true
-        // Remote levels are window server levels, the same numbers AppKit uses.
-        level = NSWindow.Level(rawValue: min(info.layer, NSWindow.Level.screenSaver.rawValue))
+        level = remoteLevel
         if info.layer == 0 {
             collectionBehavior = [.managed, .participatesInCycle, .fullScreenNone]
             mirrorView.cornerRadius = Self.cornerRadius
@@ -41,6 +40,36 @@ final class MirrorWindow: NSWindow {
         contentView = mirrorView
         mirrorView.stageFrame = info.frame.cgRect
         title = Self.title(for: info)
+    }
+
+    /// Remote levels are window server levels, the same numbers AppKit uses.
+    private var remoteLevel: NSWindow.Level {
+        NSWindow.Level(rawValue: min(info.layer, NSWindow.Level.screenSaver.rawValue))
+    }
+
+    /// Puts a floating window (a menu, a tooltip, the bar of an input
+    /// method's candidates) on the screen as a child of the ordinary window
+    /// it belongs to: right above it, at its level, and under whatever lies
+    /// over that window. At its own level it would lie over every window of
+    /// this Mac. On the host that does not happen, because an app closes
+    /// its menus when another app comes forward; here the remote app never
+    /// learns that a local window was put over its own, and its menu stays
+    /// open. With no owner it floats alone at the level it has on the host.
+    func float(over owner: MirrorWindow?) {
+        if let parent, parent !== owner { parent.removeChildWindow(self) }
+        if let owner {
+            // Takes the owner's level, and comes above its earlier children.
+            if parent !== owner { owner.addChildWindow(self, ordered: .above) }
+        } else {
+            level = remoteLevel
+            orderFront(nil)
+        }
+    }
+
+    /// Lets go of the floating windows over this one, before it leaves the
+    /// screen: they would leave with it.
+    func releaseFloating() {
+        for case let child as MirrorWindow in childWindows ?? [] { removeChildWindow(child) }
     }
 
     private static func title(for info: StageWindow) -> String {

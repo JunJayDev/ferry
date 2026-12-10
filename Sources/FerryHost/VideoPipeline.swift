@@ -49,6 +49,9 @@ final class VideoPipeline {
     /// The bit rate the link carries, found by watching how pictures get
     /// through.
     private var rate: RateControl
+    /// The highest rate the encoder is ever given, and the client's caps.
+    private let topRate: Int
+    private var limits = VideoLimits()
     private var slowLink: SlowLink?
     private var rateChecked = uptime()
     private var bytesSinceCheck = 0
@@ -91,6 +94,7 @@ final class VideoPipeline {
         self.connection = connection
         self.fps = fps
         self.rate = RateControl(ceiling: bitrate, floor: 1_500_000, now: uptime())
+        self.topRate = bitrate
         self.policy = RegionPolicy(stageWidth: stage.pixelWidth, stageHeight: stage.pixelHeight)
     }
 
@@ -114,6 +118,9 @@ final class VideoPipeline {
         capture.onStopped = { error in
             Log.error("video: capture ended: \(String(describing: error))")
         }
+        // A floating bar of an app that has nothing here (a dictation app's,
+        // say) stays out of the picture.
+        director.onOverlaysChanged = { [weak capture] pids in capture?.leaveOut(pids) }
         queue.async {
             self.capture = capture
             if let slow = SlowLink.commandLineRate {
@@ -153,6 +160,23 @@ final class VideoPipeline {
                 self.pump()
             }
         }
+    }
+
+    /// The client's caps on frame rate and bit rate.
+    func limit(_ limits: VideoLimits) {
+        queue.async {
+            guard limits != self.limits else { return }
+            self.limits = limits
+            self.rate.setCeiling(min(self.topRate, limits.bitrate ?? self.topRate), now: uptime())
+            self.encoder?.setBitrate(self.rate.target)
+            Log.info("video: the client caps pictures at \(limits.frameRate.map { "\($0) a second" } ?? "the stage's rate") and \(limits.bitrate.map { "\($0 / 1_000_000) Mbit/s" } ?? "what the link carries")")
+        }
+    }
+
+    /// Pictures a second at most just now: the client's cap, and the rate
+    /// control's at a low bit rate.
+    private var frameRateLimit: Int? {
+        [limits.frameRate, rate.frameRateLimit].compactMap { $0 }.min()
     }
 
     private func startTimer() {
@@ -212,7 +236,7 @@ final class VideoPipeline {
         encoder?.setBitrate(target)
         Log.info(String(format: "video: the link %@; now %.1f Mbit/s%@",
                         target < before ? "is not keeping up" : "has room",
-                        Double(target) / 1e6, rate.frameRateLimit.map { ", at most \($0) pictures a second" } ?? ""))
+                        Double(target) / 1e6, frameRateLimit.map { ", at most \($0) pictures a second" } ?? ""))
     }
 
     private func tick() {
@@ -289,7 +313,7 @@ final class VideoPipeline {
         // that one too. The picture to encode next is the newest there is
         // at the moment the encoder is free.
         guard dirty, let latest, inFlight == 0 else { return }
-        if let limit = rate.frameRateLimit, uptime() - lastSubmit < 1 / Double(limit) - 0.002 { return }
+        if let limit = frameRateLimit, uptime() - lastSubmit < 1 / Double(limit) - 0.002 { return }
         // Never queue pictures faster than the link carries them: skipping
         // here costs frame rate, queueing would cost delay.
         guard pending < rate.backlogLimit else {

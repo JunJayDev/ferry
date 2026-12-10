@@ -223,7 +223,10 @@ final class MirrorManager {
         handle.follow(nil)
         menus.deactivate()
         pendingTimer?.invalidate()
-        for window in windows.values { window.orderOut(nil) }
+        for window in windows.values {
+            window.releaseFloating()
+            window.orderOut(nil)
+        }
         windows.removeAll()
         layout = []
         reportApps()
@@ -353,6 +356,10 @@ final class MirrorManager {
         let ids = Set(incoming.map(\.id))
         minimized = Set(geometry.minimized)
         for (id, window) in windows where !ids.contains(id) {
+            // What floated over it finds another window below, and it lets
+            // go of the window it floated over itself.
+            window.releaseFloating()
+            window.parent?.removeChildWindow(window)
             if minimized.contains(id) {
                 // Minimized on the host: goes into the local Dock, where a
                 // click brings it back (see `windowLeftDock`).
@@ -399,16 +406,21 @@ final class MirrorManager {
             }
         }
         layout = incoming
-        for window in created {
+        for window in created where window.info.layer == 0 {
             // A window handed over by dragging it against the other Mac's
             // edge arrives while another app is in front here: it comes over
             // that app, where the pointer is about to come looking for it.
             if comeForward.remove(window.remoteID) != nil {
                 window.orderFrontRegardless()
+            } else if let (place, neighbour) = neighbour(of: window) {
+                // Among the remote windows already here, not over whatever
+                // local window lies on them.
+                window.order(place, relativeTo: neighbour.windowNumber)
             } else {
                 window.orderFront(nil)
             }
         }
+        floatOverOwners()
         restack(created: created)
         // Its window may have gone, moved, changed size, or only now be
         // known as fetched.
@@ -425,10 +437,40 @@ final class MirrorManager {
         // do not bring the window list up on top of the user's other work.
     }
 
+    /// The nearest ordinary window on the screen behind a new one in the
+    /// host's order, or else the nearest in front of it: where the new one
+    /// goes in.
+    private func neighbour(of window: MirrorWindow) -> (NSWindow.OrderingMode, MirrorWindow)? {
+        let ordinary = layout.filter { $0.layer == 0 }
+        guard let index = ordinary.firstIndex(where: { $0.id == window.remoteID }) else { return nil }
+        func shown(_ info: StageWindow) -> MirrorWindow? {
+            windows[info.id].flatMap { $0.isVisible && !$0.isMiniaturized ? $0 : nil }
+        }
+        if let behind = ordinary[(index + 1)...].lazy.compactMap(shown).first { return (.above, behind) }
+        if let inFront = ordinary[..<index].reversed().lazy.compactMap(shown).first { return (.below, inFront) }
+        return nil
+    }
+
+    /// Gives every floating window the ordinary window it floats over (see
+    /// `MirrorWindow.float`). It stays with that window for as long as the
+    /// window is on the screen.
+    private func floatOverOwners() {
+        let ordinary = layout.filter { info in
+            info.layer == 0 && windows[info.id].map { $0.isVisible && !$0.isMiniaturized } == true
+        }
+        // Back to front: a later child comes above the earlier ones.
+        for info in layout.reversed() where info.layer > 0 {
+            guard let window = windows[info.id] else { continue }
+            if let owner = window.parent as? MirrorWindow, ordinary.contains(where: { $0.id == owner.remoteID }) { continue }
+            window.float(over: FloatingOwner.find(for: info, among: ordinary).flatMap { windows[$0.id] })
+        }
+    }
+
     /// Makes the local stacking order agree with the host's.
     private func restack(created: [MirrorWindow]) {
         let normal = layout.filter { $0.layer == 0 }.compactMap { windows[$0.id] }
         let floating = layout.filter { $0.layer > 0 }.compactMap { windows[$0.id] }
+        let alone = floating.filter { $0.parent == nil }
 
         if let front = normal.first, front.remoteID != frontID {
             frontID = front.remoteID
@@ -442,11 +484,21 @@ final class MirrorManager {
             frontID = nil
         }
 
-        for group in [normal, floating] where group.count > 1 {
+        for group in [normal, alone] where group.count > 1 {
             let local = NSApp.orderedWindows.compactMap { $0 as? MirrorWindow }.filter { group.contains($0) }
             guard local != group else { continue }
             for index in 1..<group.count {
                 group[index].order(.below, relativeTo: group[index - 1].windowNumber)
+            }
+        }
+        // Children lie in the order they were added, and only adding them
+        // again changes it.
+        for owner in normal {
+            let wanted = Array(floating.filter { $0.parent === owner }.reversed())
+            guard wanted.count > 1, (owner.childWindows ?? []).compactMap({ $0 as? MirrorWindow }) != wanted else { continue }
+            for window in wanted {
+                owner.removeChildWindow(window)
+                owner.addChildWindow(window, ordered: .above)
             }
         }
     }
@@ -839,6 +891,8 @@ final class MirrorManager {
                 "stageFrame": [info.frame.x, info.frame.y, info.frame.width, info.frame.height],
                 "localFrame": window.map { [$0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] } ?? [],
                 "key": window?.isKeyWindow ?? false, "visible": window?.isVisible ?? false,
+                "level": window?.level.rawValue ?? -1,
+                "floatsOver": (window?.parent as? MirrorWindow).map { Int($0.remoteID) } ?? 0,
                 "inDock": window?.isMiniaturized ?? false,
                 "pulled": info.pulled ?? false,
                 "closeButton": info.closeButton.map { [$0.x, $0.y, $0.width, $0.height] } ?? [],

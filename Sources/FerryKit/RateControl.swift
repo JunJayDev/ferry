@@ -8,7 +8,7 @@ import Foundation
 /// again while they do not: fast up to the rate that last caused trouble,
 /// carefully beyond it.
 public struct RateControl {
-    public let ceiling: Int
+    public private(set) var ceiling: Int
     public let floor: Int
     public private(set) var target: Int
     /// The rate at which the link last backed up; nil when that is long ago.
@@ -22,6 +22,17 @@ public struct RateControl {
         self.floor = min(floor, ceiling)
         self.target = ceiling
         self.lastChange = now
+    }
+
+    /// A new ceiling (the client capped the rate, or lifted its cap). The
+    /// rate drops to a lower one at once and climbs to a higher one as the
+    /// link allows.
+    public mutating func setCeiling(_ value: Int, now: Double) {
+        ceiling = max(value, floor)
+        if target > ceiling {
+            target = ceiling
+            lastChange = now
+        }
     }
 
     /// Call a few times a second. `congested`: pictures have been waiting for

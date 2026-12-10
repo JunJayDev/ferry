@@ -8,6 +8,11 @@ import FerryKit
 ///     {"wait": 0.5}                          pause, seconds
 ///     {"pull": "TextEdit"}                   pull the first matching window
 ///     {"pull": "TextEdit", "quiet": true}    …without taking the host's keyboard
+///     {"open": "Maps"}                       what a click on that app does in the
+///                                            list's part for the other Mac's apps
+///     {"scope": "apps"}                      the list shows the other Mac's apps
+///                                            ("windows": its open windows)
+///     {"search": "ma"}                       type this into the list's search field
 ///     {"release": "TextEdit"}                send that window back
 ///     {"list": true}                         show the window list
 ///     {"handle": "sendBack"}                 press the bar outside the window
@@ -216,6 +221,16 @@ final class Automation {
                 app.pull(match, focus: step["quiet"] as? Bool != true)
             } else {
                 Log.error("automation: nothing matches \(text)")
+            }
+        } else if let scope = step["scope"] as? String {
+            app.picker.scope = PickerModel.Scope(rawValue: scope) ?? .windows
+        } else if let text = step["search"] as? String {
+            app.picker.search = text
+        } else if let text = step["open"] as? String {
+            if let match = app.picker.apps.first(where: { $0.matches(text) }) {
+                app.picker.onOpenApp?(match)
+            } else {
+                Log.error("automation: no app matches \(text)")
             }
         } else if let text = step["undock"] as? String {
             app.takeOutOfDock(matching: text)

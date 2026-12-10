@@ -10,7 +10,22 @@ final class WindowDirector {
     /// Each pulled window's close button, measured from its top-left corner.
     private var closeButtons: [CGWindowID: CGRect] = [:]
     private let lock = NSLock()
-    private var appNames: [pid_t: (name: String, bundleID: String?, chrome: Bool)] = [:]
+    private var appNames: [pid_t: AppInfo] = [:]
+    private struct AppInfo {
+        var name: String
+        var bundleID: String?
+        /// The system's furniture: never on the client.
+        var chrome: Bool
+        /// Neither Apple's nor an input method: its floating windows on the
+        /// stage are its own business unless it has a window there.
+        var foreign: Bool
+    }
+    /// Apps whose floating windows sit on the stage without belonging to
+    /// anything fetched: a dictation app's bar that follows the display in
+    /// use, say. Kept out of the picture and the list of the stage's apps.
+    private var overlayApps: Set<pid_t> = []
+    /// Called off the main queue when `overlayApps` changes.
+    var onOverlaysChanged: ((Set<pid_t>) -> Void)?
     /// The app that was in front on the host before the first window was
     /// pulled. Pulling a window brings its app forward; when the session ends
     /// this one gets the keyboard back.
@@ -97,13 +112,16 @@ final class WindowDirector {
         Bundle.main.bundleIdentifier ?? "com.whyeung.ferry.host",
     ]
 
-    private func appInfo(_ pid: pid_t) -> (name: String, bundleID: String?, chrome: Bool) {
+    private func appInfo(_ pid: pid_t) -> AppInfo {
         lock.lock(); defer { lock.unlock() }
         if let known = appNames[pid] { return known }
         let app = NSRunningApplication(processIdentifier: pid)
         let bundleID = app?.bundleIdentifier
-        let info = (name: app?.localizedName ?? "", bundleID: bundleID,
-                    chrome: app == nil || bundleID.map(Self.chromeBundles.contains) ?? false)
+        // An input method's candidates belong to whatever is being typed in.
+        let inputMethod = app?.bundleURL?.path.contains("/Input Methods/") ?? false
+        let info = AppInfo(name: app?.localizedName ?? "", bundleID: bundleID,
+                           chrome: app == nil || bundleID.map(Self.chromeBundles.contains) ?? false,
+                           foreign: app != nil && !(bundleID?.hasPrefix("com.apple.") ?? false) && !inputMethod)
         appNames[pid] = info
         return info
     }
@@ -116,11 +134,8 @@ final class WindowDirector {
         for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
             let pid = app.processIdentifier
             var found = false
-            for window in AXWindow.windows(of: pid) {
-                guard let id = window.windowID, let frame = window.frame,
-                      frame.width >= 80, frame.height >= 60 else { continue }
-                let subrole = window.subrole
-                guard subrole == kAXStandardWindowSubrole as String || subrole == kAXDialogSubrole as String else { continue }
+            for window in fetchable(of: pid) {
+                guard let id = window.windowID, let frame = window.frame else { continue }
                 let title = window.title
                 windows.append(WindowInfo(
                     id: id, pid: pid, app: app.localizedName ?? "", bundleID: app.bundleIdentifier,
@@ -134,6 +149,16 @@ final class WindowDirector {
             }
         }
         return (windows, icons)
+    }
+
+    /// The windows of an app that can be fetched: standard windows and
+    /// dialogs of some size, front to back.
+    static func fetchable(of pid: pid_t) -> [AXWindow] {
+        AXWindow.windows(of: pid).filter { window in
+            guard window.windowID != nil, let frame = window.frame, frame.width >= 80, frame.height >= 60 else { return false }
+            let subrole = window.subrole
+            return subrole == kAXStandardWindowSubrole as String || subrole == kAXDialogSubrole as String
+        }
     }
 
     /// An app's icon as a PNG of `side` pixels square.
@@ -350,6 +375,8 @@ final class WindowDirector {
     func stageLayout() -> StageLayout {
         let stageBounds = stage.bounds
         var result: [StageWindow] = []
+        var foreign: Set<pid_t> = []
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         for window in ServerWindow.onScreen() {
             // Below 0 is the desktop; 24 and 25 are the menu bar and its
             // status items. 20 is the Dock's level, but not only the Dock's:
@@ -362,6 +389,7 @@ final class WindowDirector {
             guard !inside.isNull, inside.width * inside.height >= window.bounds.width * window.bounds.height / 2 else { continue }
             let app = appInfo(window.pid)
             guard !app.chrome else { continue }
+            if app.foreign { foreign.insert(window.pid) }
             result.append(StageWindow(
                 id: window.id, pid: window.pid, layer: window.layer,
                 frame: StageRect(window.bounds.offsetBy(dx: -stageBounds.minX, dy: -stageBounds.minY)),
@@ -374,6 +402,22 @@ final class WindowDirector {
             result[index].closeButton = closeButtons[result[index].id].map { StageRect($0) }
         }
         TitleBarControls.mark(&result)
+        // Floating windows of an app with nothing fetched on the stage, and
+        // not in front (where its windows are what the user is working
+        // with), are not part of any window here.
+        let fetchedApps = Set(result.filter { $0.pulled == true }.map(\.pid))
+        var overlays: Set<pid_t> = []
+        result.removeAll { window in
+            guard window.layer > 0, window.pulled != true, window.controlsOf == nil, foreign.contains(window.pid),
+                  !fetchedApps.contains(window.pid), window.pid != front else { return false }
+            overlays.insert(window.pid)
+            return true
+        }
+        var overlaysChanged: Set<pid_t>?
+        if overlays != overlayApps {
+            overlayApps = overlays
+            overlaysChanged = overlays
+        }
         if lookedAt != nil {
             if arranged.count > 400 { arranged = arranged.intersection(result.map(\.id)) }
             // Ordinary windows and panels; menus and the like float far higher.
@@ -383,6 +427,11 @@ final class WindowDirector {
             }
         }
         lock.unlock()
+        if let overlaysChanged {
+            let names = overlaysChanged.map { appInfo($0).name }.sorted()
+            Log.info("windows: floating windows of \(names.isEmpty ? "no app" : names.joined(separator: ", ")) left out of the stage")
+            onOverlaysChanged?(overlaysChanged)
+        }
 
         // A pulled window that has left the stage was either minimized or is
         // gone (closed, hidden, moved away). Telling which takes a question to

@@ -98,6 +98,7 @@ final class MockHost {
     var refusal: String?
     /// The front window's buttons are covered, as macOS 27 covers them.
     var shareCover = false
+    var pairDelay = 1.0
     /// --hand-over: when (seconds after hello), which window, where.
     var handOvers: [(after: Double, id: UInt32, edge: ScreenEdge, along: Double, display: String?)] = []
     /// Connected and not yet heard from; one of them becomes the session.
@@ -134,10 +135,12 @@ final class MockHost {
         pairing = try PairingServer(identity: identity, store: store, port: port + 1)
         let huge = CGSize(width: 4000, height: 4000)
         if let demo {
-            // Each keeps the size it is drawn at, its title bar included.
+            // Each starts at the size it is drawn at, its title bar included,
+            // and is drawn again at the size a client asks for.
             windows = demo.apps.map {
                 let size = demo.windowSize($0.id)
-                return MockWindow(id: $0.id, pid: $0.pid, app: $0.name, title: $0.title, minSize: size, maxSize: size,
+                return MockWindow(id: $0.id, pid: $0.pid, app: $0.name, title: $0.title, minSize: demo.minimumSize($0.id),
+                                  maxSize: demo.resizable($0.id) ? huge : size,
                                   color: .windowBackgroundColor, bundleID: $0.bundleID, home: CGRect(origin: $0.origin, size: size))
             }
             return
@@ -162,7 +165,7 @@ final class MockHost {
         listener.start(keys: keys())
         pairing.onRequest = { [weak self] request in
             print("mock: pairing asked by \(request.clientName), number \(request.code); allowing")
-            self?.queue.asyncAfter(deadline: .now() + 1) { request.answer(true) }
+            self?.queue.asyncAfter(deadline: .now() + (self?.pairDelay ?? 1)) { request.answer(true) }
         }
         pairing.onPaired = { [weak self] device in
             guard let self else { return }
@@ -258,7 +261,9 @@ final class MockHost {
                 return
             }
             send(.welcome(Welcome(version: Ferry.protocolVersion, hostName: name, screenRecording: true,
-                                  accessibility: true, tailscaleAddress: nil, appIcons: true, desktop: true, handOver: true)))
+                                  accessibility: true, tailscaleAddress: nil, appIcons: true, desktop: true, handOver: true, apps: true,
+                                  videoLimits: true)))
+            if let video = hello.video { print("mock: video limits \(video)") }
             if let connection { sound.hello(connection, version: hello.version) }
             if hello.handOver == true {
                 for planned in handOvers {
@@ -296,6 +301,41 @@ final class MockHost {
             if let window = windows.first(where: { $0.pid == pid }), let png = icon(of: window, side: Double(side)) {
                 send(.appIcon(AppIcon(pid: pid, png: png)))
             }
+        case .listApps:
+            send(.appList(Self.launchable.map { LaunchableApp(path: Self.path(of: $0), name: $0, bundleID: "mock.\($0.lowercased())") }))
+        case .requestLaunchIcons(let paths, let side):
+            for path in paths {
+                guard let name = Self.launchable.first(where: { Self.path(of: $0) == path }),
+                      let png = launchIcon(name, path: path, side: Double(side)) else { continue }
+                send(.launchIcon(LaunchIcon(path: path, png: png)))
+            }
+        case .openApp(let path):
+            print("mock: open \(path)")
+            guard let name = Self.launchable.first(where: { Self.path(of: $0) == path }) else {
+                return send(.appOpened(AppOpened(path: path, windowID: nil, failure: "The file doesn’t exist.")))
+            }
+            // A real app takes a moment to start and show its window.
+            queue.asyncAfter(deadline: .now() + 0.8) {
+                switch name {
+                case "Music":
+                    // Starts, and shows no window.
+                    self.send(.appOpened(AppOpened(path: path, windowID: nil)))
+                case "Weather":
+                    self.send(.appOpened(AppOpened(path: path, windowID: nil,
+                                                   failure: "The application “Weather” could not be launched because it is damaged.")))
+                default:
+                    // Running: its front window. Not running: a new one.
+                    if let window = self.windows.first(where: { $0.app == name }) {
+                        return self.send(.appOpened(AppOpened(path: path, windowID: window.id)))
+                    }
+                    let id = (self.windows.map(\.id).max() ?? 100) + 1
+                    self.windows.append(MockWindow(
+                        id: id, pid: Int32(id), app: name, title: name, minSize: CGSize(width: 300, height: 200),
+                        maxSize: CGSize(width: 4000, height: 4000), color: Self.colour(of: name),
+                        home: CGRect(x: 120, y: 120, width: 640, height: 440)))
+                    self.send(.appOpened(AppOpened(path: path, windowID: id)))
+                }
+            }
         case .requestPreviews(let maxSide):
             for window in windows {
                 let size = window.frame?.size ?? window.home.size
@@ -308,8 +348,8 @@ final class MockHost {
                 send(.preview(WindowPreview(windowID: window.id, jpeg: jpeg, width: Int(pixels.width), height: Int(pixels.height))))
             }
         case .pull(let id, _, let screen, let frame):
-            print("mock: pull \(id) screen \(Int(screen.visibleWidth))x\(Int(screen.visibleHeight)) frame \(frame.map { "\(Int($0.x)),\(Int($0.y)) \(Int($0.width))x\(Int($0.height))" } ?? "none")")
-            guard let index = index(of: id) else {
+            print("mock: pull \(id) screen \(Int(screen.visibleWidth))x\(Int(screen.visibleHeight)) @\(screen.scale)x frame \(frame.map { "\(Int($0.x)),\(Int($0.y)) \(Int($0.width))x\(Int($0.height))" } ?? "none")")
+            guard index(of: id) != nil else {
                 return send(.pulled(windowID: id, ok: false, message: "That window no longer exists."))
             }
             // A real host takes about two seconds over its first stage.
@@ -322,6 +362,8 @@ final class MockHost {
                     self.send(.stage(StageInfo(width: visible.width, height: visible.maxY, visible: StageRect(visible), scale: self.scale)))
                     self.sendDesktop()
                 }
+                // Looked up again: a window fetched meanwhile went to the front.
+                guard let index = self.index(of: id) else { return }
                 self.windows[index].frame = self.placed(index, frame?.cgRect ?? CGRect(origin: self.demo == nil ? CGPoint(x: 100, y: 100) : self.windows[index].home.origin,
                                                                        size: self.windows[index].home.size))
                 // Fetched last is in front.
@@ -459,6 +501,8 @@ final class MockHost {
             print("mock: clipboard \(content.items.keys.sorted())")
         case .inputSource(let id):
             print("mock: input source \(id)")
+        case .videoLimits(let limits):
+            print("mock: video limits \(limits)")
         case .audio(let enabled):
             print("mock: sound \(enabled ? "on" : "off")")
             sound.remoteSoundWanted = enabled
@@ -524,7 +568,7 @@ final class MockHost {
         if let demo {
             // The front window as the key one, the others as behind it.
             let front = windows.first { $0.frame != nil }?.id == window.id
-            if let picture = demo.picture(window.id, active: front) {
+            if let picture = demo.picture(window.id, active: front, size: rect.size) {
                 NSImage(cgImage: picture, size: rect.size).draw(in: rect, from: .zero, operation: .copy, fraction: 1,
                                                                 respectFlipped: true, hints: nil)
             }
@@ -627,6 +671,33 @@ final class MockHost {
         }
     }
 
+    /// The apps this made-up Mac could open: those its windows belong to
+    /// and some that are not running. Music starts without a window and
+    /// Weather does not start; the others open one.
+    private static let launchable = ["Calculator", "Calendar", "Finder", "Mail", "Maps", "Music", "Notes", "Photos", "Preview",
+                                     "Safari", "System Settings", "Terminal", "TextEdit", "Weather", "Xcode"]
+
+    private static func path(of name: String) -> String {
+        name == "Finder" ? "/System/Library/CoreServices/Finder.app"
+            : name == "Xcode" ? "/Applications/Xcode.app" : "/System/Applications/\(name).app"
+    }
+
+    private static func colour(of name: String) -> NSColor {
+        let hue = Double(name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 360 }) / 360
+        return NSColor(hue: hue, saturation: 0.45, brightness: 0.85, alpha: 1)
+    }
+
+    /// The icon of an app in that list: of its window when it has one, else
+    /// made up the same way; with --demo, the icon that app has on this Mac.
+    private func launchIcon(_ name: String, path: String, side: Double) -> Data? {
+        if demo != nil, FileManager.default.fileExists(atPath: path) {
+            return Self.png(size: CGSize(width: side, height: side)) { NSWorkspace.shared.icon(forFile: path).draw(in: $0) }
+        }
+        if let window = windows.first(where: { $0.app == name }) { return icon(of: window, side: side) }
+        let window = MockWindow(id: 0, pid: 0, app: name, title: name, minSize: .zero, maxSize: .zero, color: Self.colour(of: name))
+        return icon(of: window, side: side)
+    }
+
     private static func png(size: CGSize, draw: (CGRect) -> Void) -> Data? {
         bitmap(size: size, draw: draw)?.representation(using: .png, properties: [:])
     }
@@ -643,6 +714,10 @@ final class MockHost {
             layout.append(StageWindow(id: 901, pid: windows.first?.pid ?? 0, layer: 0, frame: StageRect(dialog), title: "Dialog", app: ""))
         }
         var covered = false
+        // Where the close button is drawn: the demo windows are real windows
+        // with a toolbar, whose buttons sit lower than a plain title bar's.
+        let closeButton = demo == nil ? StageRect(x: 12, y: 9, width: 12, height: 12)
+                                      : StageRect(x: 20, y: 21, width: 14, height: 14)
         for window in windows {
             guard let frame = window.frame else { continue }
             if shareCover, !covered {
@@ -652,7 +727,7 @@ final class MockHost {
                                           title: "Window", app: window.app))
             }
             layout.append(StageWindow(id: window.id, pid: window.pid, layer: 0, frame: StageRect(frame), title: window.title,
-                                      app: window.app, pulled: true, closeButton: StageRect(x: 12, y: 9, width: 12, height: 12)))
+                                      app: window.app, pulled: true, closeButton: closeButton))
         }
         TitleBarControls.mark(&layout)
         seq &+= 1
@@ -765,6 +840,8 @@ do {
     // --refuse <text>: answer every hello with this notice and hang up; --hang-up: hang up without one.
     host.refusal = option("--refuse") ?? (arguments.contains("--hang-up") ? "" : nil)
     host.shareCover = arguments.contains("--share-cover")
+    // --pair-delay <seconds>: how long the mock's user takes to allow pairing.
+    host.pairDelay = option("--pair-delay").flatMap(Double.init) ?? 1
     host.handOvers = (option("--hand-over") ?? "").split(separator: ",").compactMap { item in
         let parts = item.split(separator: ":").map(String.init)
         guard parts.count >= 4, let after = Double(parts[0]), let id = UInt32(parts[1]),

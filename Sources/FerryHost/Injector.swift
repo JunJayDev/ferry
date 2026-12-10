@@ -11,6 +11,8 @@ final class Injector {
     /// exactly as it was on the client, free of network jitter.
     private var clockOffset = Double.infinity
     private var buttonsDown: Set<Int> = []
+    /// Buttons whose press was left out, until their release.
+    private var droppedPresses: Set<Int> = []
     private var keysDown: Set<UInt16> = []
     /// Where the host's pointer was before the first event moved it.
     private var pointerBefore: CGPoint?
@@ -30,8 +32,12 @@ final class Injector {
     /// Moves a window that is dragged by a title bar its app draws itself.
     private let mover: WindowMover
 
-    init(stage: Stage) {
+    /// Tells when something else moves this Mac's pointer.
+    private let pointer: PointerGuard
+
+    init(stage: Stage, pointer: PointerGuard) {
         self.stage = stage
+        self.pointer = pointer
         self.mover = WindowMover(stage: stage)
     }
 
@@ -62,8 +68,28 @@ final class Injector {
     }
 
     func mouse(_ e: MouseEvent) {
+        // A move from the client while someone else moves the pointer here
+        // is the client's pointer held still by a program that shares the
+        // mouse; see `PointerGuard`. A held button is someone dragging in a
+        // fetched window: that goes on.
+        if e.kind == .move, buttonsDown.isEmpty, pointer.othersMoving {
+            lastMouse = CGPoint(x: e.x, y: e.y)
+            return
+        }
+        // A press on the desktop would push every window aside (see
+        // `ServerWindow.desktop`); it is left out, and its drags and release.
+        let global = stage.global(CGPoint(x: e.x, y: e.y))
+        if e.kind == .down, ServerWindow.desktop(at: global, margin: 6) {
+            droppedPresses.insert(e.button)
+            Log.info(String(format: "mouse: press at %.0f,%.0f is on the desktop; left out", global.x, global.y))
+            return
+        }
+        if e.kind == .drag || e.kind == .up, droppedPresses.contains(e.button) {
+            if e.kind == .up { droppedPresses.remove(e.button) }
+            return
+        }
         rememberPointer()
-        pointerAt = stage.global(CGPoint(x: e.x, y: e.y))
+        pointerAt = global
         let type: CGEventType
         switch (e.kind, e.button) {
         case (.move, _): type = .mouseMoved
@@ -106,7 +132,7 @@ final class Injector {
             event.setIntegerValueField(.mouseEventNumber, value: pressNumber)
         }
         event.timestamp = timestamp(e.time)
-        event.post(tap: .cghidEventTap)
+        event.postAsFerry()
 
         switch e.kind {
         case .down: buttonsDown.insert(e.button)
@@ -142,7 +168,7 @@ final class Injector {
         }
         event.location = stage.global(CGPoint(x: e.x, y: e.y))
         event.timestamp = timestamp(e.time)
-        event.post(tap: .cghidEventTap)
+        event.postAsFerry()
     }
 
     func key(_ e: KeyEvent) {
@@ -151,7 +177,7 @@ final class Injector {
         event.flags = CGEventFlags(rawValue: e.flags)
         if e.isRepeat { event.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
         event.timestamp = timestamp(e.time)
-        event.post(tap: .cghidEventTap)
+        event.postAsFerry()
         if e.down { keysDown.insert(e.keyCode) } else { keysDown.remove(e.keyCode) }
     }
 
@@ -166,7 +192,7 @@ final class Injector {
         guard let event = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point,
                                   mouseButton: .left) else { return }
         event.timestamp = time
-        event.post(tap: .cghidEventTap)
+        event.postAsFerry()
     }
 
     /// A step of scrolling by fingers on glass, as the event a trackpad
@@ -188,7 +214,7 @@ final class Injector {
         event.location = stage.global(CGPoint(x: e.x, y: e.y))
         event.flags = CGEventFlags(rawValue: e.flags)
         event.timestamp = time
-        event.post(tap: .cghidEventTap)
+        event.postAsFerry()
     }
 
     /// A pinch for the app under the pointer.
@@ -198,7 +224,7 @@ final class Injector {
         guard let event = TouchEvents.magnify(e.phase, by: e.magnification) else { return }
         event.location = stage.global(CGPoint(x: e.x, y: e.y))
         event.timestamp = time
-        event.post(tap: .cghidEventTap)
+        event.postAsFerry()
     }
 
     /// A finger's click. A finger is far less exact than a pointer, so when
@@ -221,6 +247,10 @@ final class Injector {
                 }
             }
         }
+        guard !ServerWindow.desktop(at: point) else {
+            Log.info(String(format: "tap: %.0f,%.0f is on the desktop; left out", point.x, point.y))
+            return
+        }
         let time = timestamp(e.time)
         movePointer(to: point, time: time)
         let right = e.button == 1
@@ -234,7 +264,7 @@ final class Injector {
                 event.setDoubleValueField(.mouseEventPressure, value: 1)
             }
             event.timestamp = time
-            event.post(tap: .cghidEventTap)
+            event.postAsFerry()
         }
     }
 
@@ -245,7 +275,7 @@ final class Injector {
         func type(_ piece: String) {
             for chunk in TypedText.pieces(of: piece, limit: 20) {
                 for down in [true, false] {
-                    TouchEvents.text(chunk, down: down, source: source)?.post(tap: .cghidEventTap)
+                    TouchEvents.text(chunk, down: down, source: source)?.postAsFerry()
                 }
             }
         }
@@ -253,7 +283,7 @@ final class Injector {
             for down in [true, false] {
                 guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
                 event.flags = []
-                event.post(tap: .cghidEventTap)
+                event.postAsFerry()
             }
         }
         var piece = ""
@@ -278,12 +308,13 @@ final class Injector {
             for button in buttonsDown {
                 let type: CGEventType = button == 0 ? .leftMouseUp : button == 1 ? .rightMouseUp : .otherMouseUp
                 CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: location,
-                        mouseButton: CGMouseButton(rawValue: UInt32(button)) ?? .left)?.post(tap: .cghidEventTap)
+                        mouseButton: CGMouseButton(rawValue: UInt32(button)) ?? .left)?.postAsFerry()
             }
             buttonsDown.removeAll()
         }
+        droppedPresses.removeAll()
         for code in keysDown {
-            CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)?.post(tap: .cghidEventTap)
+            CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)?.postAsFerry()
         }
         keysDown.removeAll()
         if let pointerBefore {

@@ -212,3 +212,81 @@ final class TitleBarControlsTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(StageWindow.self, from: Data(old.utf8)).controlsOf)
     }
 }
+
+final class FloatingOwnerTests: XCTestCase {
+    private func window(_ id: UInt32, pid: Int32, layer: Int = 0, _ x: Double, _ y: Double, _ width: Double,
+                        _ height: Double) -> StageWindow {
+        StageWindow(id: id, pid: pid, layer: layer, frame: StageRect(x: x, y: y, width: width, height: height),
+                    title: "", app: "")
+    }
+
+    /// A browser's bookmarks menu: over the back window of its two, with
+    /// another app's window in front of both.
+    func testAMenuBelongsToItsAppsWindowUnderIt() {
+        let ordinary = [window(1, pid: 9, 0, 0, 500, 400), window(2, pid: 7, 600, 0, 500, 400), window(3, pid: 7, 0, 300, 500, 400)]
+        let menu = window(50, pid: 7, layer: 101, 100, 350, 200, 300)
+        XCTAssertEqual(FloatingOwner.find(for: menu, among: ordinary)?.id, 3)
+    }
+
+    func testOffItsAppsWindowsItBelongsToTheFrontOne() {
+        let ordinary = [window(1, pid: 9, 0, 0, 500, 400), window(2, pid: 7, 600, 0, 500, 400), window(3, pid: 7, 0, 300, 500, 400)]
+        let candidates = window(50, pid: 7, layer: 20, 1200, 900, 300, 28)
+        XCTAssertEqual(FloatingOwner.find(for: candidates, among: ordinary)?.id, 2)
+    }
+
+    func testOfAnAppWithoutAWindowItBelongsToTheWindowUnderItOrTheFrontOne() {
+        let ordinary = [window(1, pid: 9, 0, 0, 500, 400), window(2, pid: 7, 600, 0, 500, 400)]
+        XCTAssertEqual(FloatingOwner.find(for: window(50, pid: 0, layer: 101, 700, 100, 100, 100), among: ordinary)?.id, 2)
+        XCTAssertEqual(FloatingOwner.find(for: window(51, pid: 0, layer: 101, 2000, 100, 100, 100), among: ordinary)?.id, 1)
+        XCTAssertNil(FloatingOwner.find(for: window(52, pid: 0, layer: 101, 0, 0, 100, 100), among: []))
+    }
+}
+
+final class LaunchableAppTests: XCTestCase {
+    /// The host names its apps in its own language; the file keeps the
+    /// name people type.
+    func testASearchFindsAnAppByItsShownNameOrItsFile() {
+        let app = LaunchableApp(path: "/Applications/WeChat.app", name: "微信", bundleID: "com.tencent.xinWeChat")
+        XCTAssertTrue(app.matches("微信"))
+        XCTAssertTrue(app.matches("wech"))
+        XCTAssertFalse(app.matches("Applications"))
+        XCTAssertFalse(app.matches("app"))
+    }
+
+    func testTheNewMessagesSurviveTheWire() throws {
+        let asked = try JSONDecoder().decode(ClientMessage.self, from: JSONEncoder().encode(ClientMessage.openApp(path: "/Applications/Maps.app")))
+        guard case .openApp(let path) = asked else { return XCTFail("not openApp") }
+        XCTAssertEqual(path, "/Applications/Maps.app")
+        let opened = AppOpened(path: "/Applications/Maps.app", windowID: 7)
+        let answer = try JSONDecoder().decode(HostMessage.self, from: JSONEncoder().encode(HostMessage.appOpened(opened)))
+        guard case .appOpened(let back) = answer else { return XCTFail("not appOpened") }
+        XCTAssertEqual(back, opened)
+    }
+
+    /// A host from before this says nothing of apps, and is not asked.
+    func testAnOlderHostsWelcomeHasNoApps() throws {
+        let old = #"{"version":5,"hostName":"Mac","screenRecording":true,"accessibility":true,"appIcons":true}"#
+        XCTAssertNil(try JSONDecoder().decode(Welcome.self, from: Data(old.utf8)).apps)
+    }
+}
+
+final class NearestPointTests: XCTestCase {
+    /// The Mac mini as on 2026-12-08: an iPad of 1194 by 834 points, the
+    /// stage past its bottom right corner.
+    private let iPad = CGRect(x: 0, y: 0, width: 1194, height: 834)
+
+    func testAPointOnTheStageGoesToTheNearestEdgeOfTheRealScreen() {
+        XCTAssertEqual(NearestPoint.on([iPad], to: CGPoint(x: 1500, y: 1200)), CGPoint(x: 1193, y: 833))
+        XCTAssertEqual(NearestPoint.on([iPad], to: CGPoint(x: 600, y: 1200)), CGPoint(x: 600, y: 833))
+    }
+
+    func testAPointOnAScreenStays() {
+        XCTAssertEqual(NearestPoint.on([iPad], to: CGPoint(x: 10, y: 20)), CGPoint(x: 10, y: 20))
+    }
+
+    func testTheNearerOfTwoScreens() {
+        let other = CGRect(x: -1512, y: 0, width: 1512, height: 982)
+        XCTAssertEqual(NearestPoint.on([iPad, other], to: CGPoint(x: -100, y: 1000)), CGPoint(x: -100, y: 981))
+        XCTAssertNil(NearestPoint.on([], to: .zero))
+    }
+}

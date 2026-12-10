@@ -60,14 +60,34 @@ public struct Hello: Codable {
     /// Control's arrangement which of them meets which of its own. Sent
     /// along with `handOver`.
     public var displays: [String]?
+    /// Limits on the pictures, chosen for this host. A host whose `Welcome`
+    /// says `videoLimits` keeps to them and takes later changes as
+    /// `ClientMessage.videoLimits`; an older one ignores them.
+    public var video: VideoLimits?
 
     public init(version: Int, clientName: String, language: String? = Language.code, handOver: Bool? = nil,
-                displays: [String]? = nil) {
+                displays: [String]? = nil, video: VideoLimits? = nil) {
         self.version = version
         self.clientName = clientName
         self.language = language
         self.handOver = handOver
         self.displays = displays
+        self.video = video
+    }
+}
+
+/// How far the pictures may go, as remote desktop apps let one cap them: a
+/// slower frame rate or a lower bit rate spares a metered or shared link.
+/// Below the caps the host still follows what the link carries.
+public struct VideoLimits: Codable, Equatable {
+    /// Pictures a second at most; nil: as many as the stage refreshes.
+    public var frameRate: Int?
+    /// Bits per second at most; nil: as many as the link carries.
+    public var bitrate: Int?
+
+    public init(frameRate: Int? = nil, bitrate: Int? = nil) {
+        self.frameRate = frameRate
+        self.bitrate = bitrate
     }
 }
 
@@ -283,6 +303,19 @@ public enum ClientMessage: Codable {
     /// changes. Only for a host whose `Welcome` says `desktop`. It arrives
     /// as `desktop`.
     case watchDesktop
+    /// Ask for the apps the host could open, running or not. Only for a
+    /// host whose `Welcome` says `apps`. They arrive as `appList`.
+    case listApps
+    /// Ask for the icons of some of those apps, `side` pixels square. They
+    /// arrive one by one as `launchIcon`.
+    case requestLaunchIcons(paths: [String], side: Int)
+    /// Open one of those apps, as a click on its icon in the host's Dock
+    /// does: start it, or have a running one open a window. The host
+    /// answers with `appOpened` and the window to fetch.
+    case openApp(path: String)
+    /// New limits on the pictures. Only for a host whose `Welcome` says
+    /// `videoLimits`.
+    case videoLimits(VideoLimits)
     case ping(id: UInt32, clientTime: Double)
     /// The pointer left or came onto this Mac at a left or right edge, for
     /// the host to learn which side this Mac is on. Sent only to a host
@@ -309,9 +342,16 @@ public struct Welcome: Codable {
     /// True when the host hands windows over and learns from `crossing`
     /// which side the client is on.
     public var handOver: Bool?
+    /// True when the host lists the apps it could open and opens them
+    /// (`listApps`, `openApp`).
+    public var apps: Bool?
+    /// True when the host keeps to `Hello.video` and takes
+    /// `ClientMessage.videoLimits`.
+    public var videoLimits: Bool?
 
     public init(version: Int, hostName: String, screenRecording: Bool, accessibility: Bool,
-                tailscaleAddress: String? = nil, appIcons: Bool? = nil, desktop: Bool? = nil, handOver: Bool? = nil) {
+                tailscaleAddress: String? = nil, appIcons: Bool? = nil, desktop: Bool? = nil, handOver: Bool? = nil,
+                apps: Bool? = nil, videoLimits: Bool? = nil) {
         self.version = version
         self.hostName = hostName
         self.screenRecording = screenRecording
@@ -320,6 +360,8 @@ public struct Welcome: Codable {
         self.appIcons = appIcons
         self.desktop = desktop
         self.handOver = handOver
+        self.apps = apps
+        self.videoLimits = videoLimits
     }
 }
 
@@ -365,6 +407,57 @@ public struct WindowInfo: Codable, Identifiable, Equatable {
         self.height = height
         self.onStage = onStage
         self.minimized = minimized
+    }
+}
+
+/// An app on the host the user could open from here: one in the host's
+/// Applications folders, running or not.
+public struct LaunchableApp: Codable, Identifiable, Equatable {
+    /// Where its bundle is on the host: what `openApp` names.
+    public var path: String
+    /// Its name as the host's Finder shows it.
+    public var name: String
+    public var bundleID: String?
+
+    public var id: String { path }
+
+    public init(path: String, name: String, bundleID: String?) {
+        self.path = path
+        self.name = name
+        self.bundleID = bundleID
+    }
+
+    /// Whether a search for `text` finds it: by the name the host shows
+    /// (which may be in the host's language) or by its bundle's file name.
+    public func matches(_ text: String) -> Bool {
+        let file = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+        return name.localizedStandardContains(text) || file.localizedStandardContains(text)
+    }
+}
+
+public struct LaunchIcon: Codable {
+    public var path: String
+    public var png: Data
+
+    public init(path: String, png: Data) {
+        self.path = path
+        self.png = png
+    }
+}
+
+/// What came of `openApp`.
+public struct AppOpened: Codable, Equatable {
+    public var path: String
+    /// The window to fetch: the one the app opened, or the front one it
+    /// already had. Nil when it showed none in time, or was not opened.
+    public var windowID: UInt32?
+    /// Why the host could not open it, in the host's words.
+    public var failure: String?
+
+    public init(path: String, windowID: UInt32?, failure: String? = nil) {
+        self.path = path
+        self.windowID = windowID
+        self.failure = failure
     }
 }
 
@@ -490,6 +583,21 @@ public enum TitleBarControls {
             guard let owner, small.frame.x - owner.frame.x <= reach, small.frame.y - owner.frame.y <= reach else { continue }
             windows[index].controlsOf = owner.id
         }
+    }
+}
+
+/// Finds the ordinary window a floating one (a menu, a tooltip, the bar of an
+/// input method's candidates) belongs to.
+public enum FloatingOwner {
+    /// `ordinary`: the windows at level 0, front to back. The front one of
+    /// the same app that the floating window lies over; else the front one
+    /// of that app; else the front one it lies over; else the front one.
+    public static func find(for floating: StageWindow, among ordinary: [StageWindow]) -> StageWindow? {
+        let own = ordinary.filter { $0.pid == floating.pid }
+        func under(_ windows: [StageWindow]) -> StageWindow? {
+            windows.first { $0.frame.cgRect.intersects(floating.frame.cgRect) }
+        }
+        return under(own) ?? own.first ?? under(ordinary) ?? ordinary.first
     }
 }
 
@@ -646,6 +754,9 @@ public enum HostMessage: Codable {
     case preview(WindowPreview)
     /// The answer to `requestAppIcon`.
     case appIcon(AppIcon)
+    case appList([LaunchableApp])
+    case launchIcon(LaunchIcon)
+    case appOpened(AppOpened)
     /// The shape of the host's desktop, for a client that asked to watch it.
     case desktop(HostDesktop)
     case geometry(Geometry)
