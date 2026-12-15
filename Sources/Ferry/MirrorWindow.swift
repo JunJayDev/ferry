@@ -13,6 +13,9 @@ final class MirrorWindow: NSWindow {
     /// Corner radius of ordinary windows on current macOS.
     static let cornerRadius: CGFloat = 16
 
+    /// The windows of the Mac this one is from.
+    var manager: MirrorManager? { mirrorView.manager }
+
     init(info: StageWindow, frame: NSRect, manager: MirrorManager) {
         self.remoteID = info.id
         self.info = info
@@ -121,6 +124,7 @@ final class MirrorView: NSView {
         addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
             owner: self, userInfo: nil))
+        registerForDraggedTypes([.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -248,4 +252,10 @@ final class MirrorView: NSView {
     override func otherMouseDown(with event: NSEvent) { forward(.down, event.buttonNumber, event) }
     override func otherMouseUp(with event: NSEvent) { forward(.up, event.buttonNumber, event) }
     override func otherMouseDragged(with event: NSEvent) { forward(.drag, event.buttonNumber, event) }
+
+    // MARK: Files
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { manager?.dropOperation(sender) ?? [] }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { manager?.dropOperation(sender) ?? [] }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { manager?.performDrop(sender) ?? false }
 }

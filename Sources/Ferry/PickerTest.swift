@@ -52,8 +52,8 @@ final class PickerTest {
         model.onOpenMicrophoneSettings = { Log.info("picker-test: would open microphone settings") }
         model.onOpenLink = { Log.info("picker-test: would open \($0.absoluteString)") }
         model.onShare = { Log.info("picker-test: would turn sharing \($0 ? "on" : "off")") }
-        model.onPull = { Log.info("picker-test: would bring over \($0.id)") }
-        model.onRelease = { Log.info("picker-test: would send back \($0.id)") }
+        model.onPull = { Log.info("picker-test: would bring over \($1.id) of Mac \($0)") }
+        model.onRelease = { Log.info("picker-test: would send back \($1.id) of Mac \($0)") }
     }
 
     func start() {

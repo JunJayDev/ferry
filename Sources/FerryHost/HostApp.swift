@@ -9,7 +9,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
     private var statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private var server: Server?
     private let edgeSender = EdgeSender()
-    private var debugStage: Stage?
+    private var debugStages: [Stage] = []
     /// The client's microphone reaches this Mac's apps through a loopback
     /// device; the menu says whether there is one and whether apps that
     /// record from the default input get it.
@@ -60,6 +60,9 @@ final class HostApp: NSObject, NSApplicationDelegate {
             setup.launch()
             return
         }
+        if CommandLine.arguments.contains("--stage-test") {
+            return runStageTest(CommandLine.arguments)
+        }
         // `--tailscale-test` prints what the menu would say about reaching
         // this Mac from another network, and does nothing else.
         if CommandLine.arguments.contains("--tailscale-test") {
@@ -89,14 +92,13 @@ final class HostApp: NSObject, NSApplicationDelegate {
         // host's Mac from a new one.
         let setup = SetupWindow(system: RealSetup())
         self.setup = setup
+        setup.showListenerStatus(L("正在启动共享服务…", "Starting the sharing service…"))
         installStatusItem()
         installPairingSignal()
         installTerminationSignal()
         // Asks for nothing by itself: its buttons ask the system, so the
         // system's questions come while the user reads what they are for.
-        if !args.contains("--stage-test") {
-            setup.launch()
-        }
+        setup.launch()
 
         microphone.onChange = { [weak self] facts in
             guard let self else { return }
@@ -129,8 +131,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
                 self.setup?.show()
             }
             server.onPairingRequest = { [weak self] request in self?.ask(request) }
-            server.start()
             self.server = server
+            server.start()
             edgeSender.client = { [weak server] in server?.handOverClient }
             server.onCrossing = { [weak self] crossing in self?.edgeSender.clientCrossed(crossing) }
             edgeSender.onHandOver = { [weak server] over, home in server?.handOver(over, home: home) }
@@ -159,23 +161,74 @@ final class HostApp: NSObject, NSApplicationDelegate {
             let wanted = args[i + 1] == "on"
             if LoginItem.isOn != wanted { LoginItem.set(wanted) }
         }
+    }
 
-        // `--stage-test W H` brings a stage up for a few seconds and logs what
-        // the system made of it. For checking virtual display behaviour.
-        if let i = args.firstIndex(of: "--stage-test"), args.count > i + 2,
-           let w = Double(args[i + 1]), let h = Double(args[i + 2]) {
-            let hz = args.firstIndex(of: "--hz").flatMap { args.count > $0 + 1 ? Double(args[$0 + 1]) : nil } ?? 60
-            Stage.create(visibleSize: CGSize(width: w, height: h), scale: 2, refreshRate: hz) { stage in
-                self.debugStage = stage
-                Log.info("stage-test: \(w)x\(h) at \(hz) Hz \(stage == nil ? "failed" : "ok"); displays: \(Stage.describeDisplays())")
+    /// `--stage-test W H` brings a stage up for a few seconds, logs what
+    /// the system made of it, and quits; nothing else of the host runs (no
+    /// listener, no menu bar item). For checking virtual display behaviour.
+    /// `--count N` asks for N stages at once, as N devices would (each 40
+    /// points narrower than the one before, to tell them apart), and checks
+    /// them all together once all are up. Without Screen Recording the
+    /// capture is not checked at all: checking would make the system ask
+    /// the user.
+    private func runStageTest(_ args: [String]) {
+        guard let i = args.firstIndex(of: "--stage-test"), args.count > i + 2,
+              let w = Double(args[i + 1]), let h = Double(args[i + 2]) else {
+            Log.error("stage-test: give the width and height")
+            exit(2)
+        }
+        func number(_ name: String) -> Double? {
+            args.firstIndex(of: name).flatMap { args.count > $0 + 1 ? Double(args[$0 + 1]) : nil }
+        }
+        Log.info("displays: \(Stage.describeDisplays())")
+        let hz = number("--hz") ?? 60
+        let count = max(1, Int(number("--count") ?? 1))
+        let verify = CGPreflightScreenCaptureAccess()
+        if !verify { Log.info("stage-test: no Screen Recording permission; the capture is not checked") }
+        var made: [Stage?] = Array(repeating: nil, count: count)
+        var answered = 0
+        func finish(_ stages: [Stage], failures: Int) {
+            // A device in the middle leaving first: the ones past it must
+            // close up again, corner to corner.
+            let middle = stages.count >= 3 ? stages[stages.count / 2] : nil
+            middle?.destroy()
+            DispatchQueue.main.asyncAfter(deadline: .now() + (middle == nil ? 0 : 1.5)) {
+                if let middle {
+                    Log.info("stage-test: display \(middle.displayID) taken away first, the others now: \(Stage.describeDisplays())")
+                }
+                stages.forEach { $0.destroy() }
+                self.debugStages = []
+                // Let the system take the displays away before saying what is left.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    Log.info("stage-test: done, \(failures) failed; displays: \(Stage.describeDisplays())")
+                    Log.flush()
+                    exit(failures == 0 ? 0 : 1)
+                }
+            }
+        }
+        for index in 0..<count {
+            let size = CGSize(width: w - 40 * Double(index), height: h)
+            Stage.create(visibleSize: size, scale: 2, refreshRate: hz, verify: verify) { stage in
+                made[index] = stage
+                answered += 1
+                Log.info("stage-test: stage \(index + 1) of \(count), \(size.width)x\(size.height) at \(hz) Hz: \(stage.map { "display \($0.displayID) at \($0.bounds), visible \($0.visible)" } ?? "failed"); displays: \(Stage.describeDisplays())")
+                guard answered == count else { return }
+                let stages = made.compactMap { $0 }
+                self.debugStages = stages
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                    Log.info("stage-test: \(w)x\(h) at \(hz) Hz, 3 s later: \(Stage.describeDisplays())")
-                    guard let stage else { return }
-                    // Still its own picture after everything has settled?
-                    StageCheck.run(stage: stage) { captured in
-                        Log.info("stage-test: second capture check \(captured ? "ok" : "FAILED")")
-                        stage.destroy()
-                        self.debugStage = nil
+                    Log.info("stage-test: \(stages.count) of \(count) up, 3 s later: \(Stage.describeDisplays())")
+                    let missing = count - stages.count
+                    guard verify, !stages.isEmpty else { return finish(stages, failures: missing) }
+                    // Still each its own picture, all at once, once
+                    // everything has settled?
+                    var left = stages.count, failed = missing
+                    for (number, stage) in stages.enumerated() {
+                        StageCheck.run(stage: stage) { captured in
+                            Log.info("stage-test: stage \(number + 1) (display \(stage.displayID)) checked again with the others up: \(captured ? "its own picture" : "FAILED")")
+                            left -= 1
+                            if !captured { failed += 1 }
+                            if left == 0 { finish(stages, failures: failed) }
+                        }
                     }
                 }
             }
@@ -306,20 +359,31 @@ final class HostApp: NSObject, NSApplicationDelegate {
         }
     }
 
+    private var listenerIssue: String? {
+        guard let server else { return L("共享服务尚未启动。", "The sharing service hasn’t started.") }
+        return server.listening.statusMessage
+    }
+
     private func refreshStatus() {
+        setup?.showListenerStatus(listenerIssue)
         Permissions.refreshScreenRecording { [weak self] screen in
             guard let self else { return }
             let accessibility = Permissions.accessibility
             var missing: [String] = []
             if !screen { missing.append(L("屏幕录制", "Screen Recording")) }
             if !accessibility { missing.append(L("辅助功能", "Accessibility")) }
-            if !missing.isEmpty {
+            if let message = self.listenerIssue {
+                self.statusLine.title = message
+                self.statusLine.action = nil
+            } else if !missing.isEmpty {
                 // A click opens the setup window, where they are allowed.
                 self.statusLine.title = L("需要权限才能共享…", "Permissions Required to Share…")
                 self.statusLine.action = #selector(self.showSetup)
             } else {
-                self.statusLine.title = self.server?.clientName.map { L("正在与 \($0) 共享", "Sharing with \($0)") }
-                    ?? L("正在共享，等待连接", "Sharing: Waiting for Connection")
+                let names = self.server?.clientNames ?? []
+                self.statusLine.title = names.isEmpty
+                    ? L("正在共享，等待连接", "Sharing: Waiting for Connection")
+                    : L("正在与 \(names.joined(separator: "、")) 共享", "Sharing with \(names.joined(separator: ", "))")
                 self.statusLine.action = nil
             }
             self.writeStatus(screen: screen, accessibility: accessibility)
@@ -337,8 +401,12 @@ final class HostApp: NSObject, NSApplicationDelegate {
             "version": AppBundle.version,
             "screenRecording": screen,
             "accessibility": accessibility,
-            "port": server?.port ?? 0,
-            "client": server?.clientName ?? "",
+            "port": server?.listening.session == .ready ? server?.port ?? 0 : 0,
+            "sessionListener": (server?.listening.session ?? .starting).rawValue,
+            "pairingListener": (server?.listening.pairing ?? .starting).rawValue,
+            // The first device, as before there could be several; all of them.
+            "client": server?.clientNames.first ?? "",
+            "clients": server?.clientNames ?? [],
             "tailscale": tailscale?.state.rawValue ?? "",
             "tailscaleAddress": tailscale?.own?.address ?? "",
             "microphone": [

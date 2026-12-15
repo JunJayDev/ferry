@@ -4,13 +4,13 @@
 
 Ferry collects no information about you. Its apps have no accounts, send nothing to us and contain no analytics or tracking. This policy says what they keep, and where.
 
-<sub>Updated 27 November 2026</sub>
+<sub>Updated 10 December 2026</sub>
 
 ## Between your devices
 
 Your devices connect to each other, over your local network or over Tailscale. No server of ours is in between, and we never see what you do.
 
-The first time, two devices are paired: both show the same six-digit code, and you allow the pairing on the Mac that has the windows. After that, everything they send each other is encrypted with TLS: the picture, sound, clicks, keys, the clipboard and the microphone.
+The first time, two devices are paired: both show the same six-digit code, and you allow the pairing on the Mac that has the windows. After that, everything they send each other is encrypted with TLS: the picture, sound, clicks, keys, the clipboard, the microphone and the files you drop on a window.
 
 Ferry Host announces itself on your local network under its Mac's name, so that Ferry can find it. Paired devices know each other's names.
 
@@ -18,6 +18,7 @@ Ferry Host announces itself on your local network under its Mac's name, so that 
 
 - Pairing keys are files in `~/Library/Application Support/Ferry` that only your user account can read.
 - Settings and the apps' logs also stay on the device. The apps never send them anywhere.
+- Files you drop on a window from the other Mac are saved in the Downloads folder of the Mac that has the windows, and stay there until you remove them.
 
 ## Permissions
 

@@ -17,10 +17,12 @@ public struct RateControl {
     private var lastChange: Double
 
     /// Bits per second.
-    public init(ceiling: Int, floor: Int, now: Double) {
+    public init(ceiling: Int, floor: Int, now: Double, overTunnel: Bool = false) {
         self.ceiling = ceiling
         self.floor = min(floor, ceiling)
-        self.target = ceiling
+        // Start conservatively over a tunnel, then probe up to the normal
+        // ceiling. A fast peer should not be stuck at the starting rate.
+        self.target = overTunnel ? min(ceiling, max(floor, 3_000_000)) : ceiling
         self.lastChange = now
     }
 
@@ -53,7 +55,9 @@ public struct RateControl {
             return target
         }
         if knee != nil, now - kneeTime > 60 { knee = nil }
-        guard target < ceiling else { return target }
+        // A still window gives no evidence of spare capacity. Probing while
+        // idle made the first scroll after a pause flood a slow connection.
+        guard target < ceiling, delivered >= target / 2 else { return target }
         let careful = knee.map { Double(target) >= Double($0) * 0.85 } ?? false
         if careful {
             guard now - lastChange >= 4 else { return target }
@@ -68,9 +72,19 @@ public struct RateControl {
 
     /// At a low rate, fewer pictures each get more bits: 30 a second that are
     /// sharp beat 60 that are not.
-    public var frameRateLimit: Int? { target < 4_000_000 ? 30 : nil }
+    public var frameRateLimit: Int? {
+        if target < 5_000_000 { return 30 }
+        if target < 12_000_000 { return 60 }
+        return nil
+    }
 
     /// How many bytes may wait for the link before the next picture is held
     /// back: a fifth of a second's worth, so the wait stays short at any rate.
     public var backlogLimit: Int { min(600_000, max(40_000, target / 8 / 5)) }
+
+    /// One initial picture must get into the stream even when discovery
+    /// traffic has filled the socket. After that, bound latency as usual.
+    public func canSubmit(pending: Int, awaitingFirstPicture: Bool) -> Bool {
+        awaitingFirstPicture || pending < backlogLimit
+    }
 }

@@ -1,7 +1,42 @@
 import XCTest
+import Network
 @testable import FerryKit
 
 final class RateControlTests: XCTestCase {
+    func testTunnelStartsGentlyAndCanRecoverToFullRate() {
+        var rate = RateControl(ceiling: 40_000_000, floor: 1_500_000, now: 0, overTunnel: true)
+        XCTAssertEqual(rate.target, 3_000_000)
+        XCTAssertEqual(rate.frameRateLimit, 30)
+        XCTAssertEqual(rate.backlogLimit, 75_000)
+        for second in 1...40 {
+            _ = rate.update(congested: false, delivered: rate.target, now: Double(second))
+            if (5_000_000..<12_000_000).contains(rate.target) { XCTAssertEqual(rate.frameRateLimit, 60) }
+        }
+        XCTAssertEqual(rate.target, rate.ceiling)
+        XCTAssertNil(rate.frameRateLimit)
+        let capped = RateControl(ceiling: 2_000_000, floor: 1_500_000, now: 0, overTunnel: true)
+        XCTAssertEqual(capped.target, 2_000_000)
+    }
+
+    func testIdleAndTinyUpdatesDoNotProbeBackToFortyMegabits() {
+        var rate = RateControl(ceiling: 40_000_000, floor: 1_500_000, now: 0)
+        let slow = rate.update(congested: true, delivered: 2_000_000, now: 1)
+        for second in 2...180 {
+            XCTAssertEqual(rate.update(congested: false, delivered: second % 2 == 0 ? 0 : 60_000,
+                                       now: Double(second)), slow)
+        }
+        XCTAssertGreaterThan(rate.update(congested: false, delivered: slow, now: 181), slow)
+    }
+
+    func testTunnelRateHintUsesTheActualPeer() {
+        for address in ["100.64.0.1", "100.127.255.254", "::ffff:100.100.1.2", "fd7a:115c:a1e0::1"] {
+            XCTAssertTrue(TailscaleAddress.contains(.hostPort(host: .init(address), port: 7420)), address)
+        }
+        for address in ["100.63.255.255", "100.128.0.0", "192.0.2.2", "fd7a:115c:a1e1::1", "::1"] {
+            XCTAssertFalse(TailscaleAddress.contains(.hostPort(host: .init(address), port: 7420)), address)
+        }
+    }
+
     func testAFastLinkStaysAtTheCeiling() {
         var rate = RateControl(ceiling: 40_000_000, floor: 1_500_000, now: 0)
         for second in 1...30 {

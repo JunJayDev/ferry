@@ -60,88 +60,41 @@ public struct DiscoveredHost: Identifiable, Equatable {
 /// over Bonjour. A listener's keys are fixed when it starts, so a new set
 /// means a new listener; connections it already accepted carry on.
 public final class SessionListener {
-    public private(set) var port: UInt16
+    public var port: UInt16 { socket.port }
+    public var state: ListeningState { socket.state }
     private let service: NWListener.Service?
-    private let queue: DispatchQueue
-    private var listener: NWListener?
-    /// What the listener has, or will have once it is up.
+    private let socket: ListeningPort
     private var keys: [FerrySecurity.PreSharedKey]?
-    /// Keys waiting for the previous listener to let go of the port.
-    private var pending: [FerrySecurity.PreSharedKey]?
 
-    /// Called on `queue`.
-    public var onConnection: ((NWConnection) -> Void)?
-    /// Called on `queue` each time a listener is up, with its port.
-    public var onReady: ((UInt16) -> Void)?
+    public var onConnection: ((NWConnection) -> Void)? { didSet { socket.onConnection = onConnection } }
+    public var onReady: ((UInt16) -> Void)? { didSet { socket.onReady = onReady } }
+    public var onStateChange: ((ListeningState) -> Void)? { didSet { socket.onStateChange = onStateChange } }
 
-    /// Port 0 picks a free one, kept across restarts.
     public init(port: UInt16, service: NWListener.Service?, queue: DispatchQueue = .main) {
-        self.port = port
+        socket = ListeningPort(port: port, queue: queue)
         self.service = service
-        self.queue = queue
     }
 
-    /// Starts listening, or restarts if `keys` differ. Call on `queue`.
     public func start(keys: [FerrySecurity.PreSharedKey]) {
-        guard keys != self.keys else { return }
+        guard self.keys != keys else { return }
         self.keys = keys
-        guard let old = listener else { return open(keys) }
-        let waiting = pending != nil
-        pending = keys
-        if !waiting { old.cancel() }
+        socket.start { [service] port in
+            let listener = try NWListener(using: FerrySecurity.parameters(keys: keys),
+                                          on: NWEndpoint.Port(rawValue: port) ?? .any)
+            listener.service = service
+            listener.serviceRegistrationUpdateHandler = { change in
+                switch change {
+                case .add(let endpoint): Log.info("listener: advertised as \(endpoint)")
+                case .remove(let endpoint): Log.info("listener: no longer advertised as \(endpoint)")
+                @unknown default: break
+                }
+            }
+            return listener
+        }
     }
 
     public func stop() {
         keys = nil
-        pending = nil
-        listener?.cancel()
-        listener = nil
-    }
-
-    private func open(_ keys: [FerrySecurity.PreSharedKey]) {
-        let listener: NWListener
-        do {
-            listener = try NWListener(using: FerrySecurity.parameters(keys: keys),
-                                      on: NWEndpoint.Port(rawValue: port) ?? .any)
-        } catch {
-            self.keys = nil
-            return Log.error("listener: could not open port \(port): \(error)")
-        }
-        listener.service = service
-        listener.stateUpdateHandler = { [weak self, weak listener] state in
-            guard let self, let listener, self.listener === listener else { return }
-            switch state {
-            case .ready:
-                if let actual = listener.port?.rawValue { self.port = actual }
-                Log.info("listener: port \(self.port), \(keys.count) key(s)")
-                self.onReady?(self.port)
-            case .waiting(let error):
-                // Seen when the system does not let the app use the local
-                // network (System Settings, Privacy & Security, Local Network).
-                Log.error("listener: waiting, \(error)")
-            case .failed(let error):
-                Log.error("listener: \(error)")
-                // The next start tries again, even with the same keys.
-                self.keys = nil
-            case .cancelled:
-                self.listener = nil
-                if let keys = self.pending {
-                    self.pending = nil
-                    self.open(keys)
-                }
-            default:
-                break
-            }
-        }
-        listener.serviceRegistrationUpdateHandler = { change in
-            switch change {
-            case .add(let endpoint): Log.info("listener: advertised as \(endpoint)")
-            case .remove(let endpoint): Log.info("listener: no longer advertised as \(endpoint)")
-            @unknown default: break
-            }
-        }
-        listener.newConnectionHandler = { [weak self] connection in self?.onConnection?(connection) }
-        self.listener = listener
-        listener.start(queue: queue)
+        socket.stop()
     }
 }

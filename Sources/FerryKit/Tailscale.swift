@@ -1,4 +1,31 @@
 import Foundation
+import Network
+
+/// The accepted peer's address is available even with older clients. This
+/// is only a rate hint, never a check of a device's identity or permissions.
+public enum TailscaleAddress {
+    public static func contains(_ endpoint: NWEndpoint) -> Bool {
+        guard case .hostPort(let host, _) = endpoint else { return false }
+        switch host {
+        case .ipv4(let address): return matches(ipv4: Array(address.rawValue))
+        case .ipv6(let address):
+            let bytes = Array(address.rawValue)
+            if bytes.prefix(12) == Array(repeating: UInt8(0), count: 10) + [255, 255] {
+                return matches(ipv4: Array(bytes.suffix(4)))
+            }
+            return matches(ipv6: bytes)
+        default: return false
+        }
+    }
+
+    public static func matches(ipv4 bytes: [UInt8]) -> Bool {
+        bytes.count == 4 && bytes[0] == 100 && bytes[1] & 0xC0 == 64
+    }
+
+    public static func matches(ipv6 bytes: [UInt8]) -> Bool {
+        bytes.count == 16 && bytes.starts(with: [0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0])
+    }
+}
 
 /// Ferry carries nothing across networks by itself. With Tailscale on both
 /// Macs, the other Mac has a name that reaches it from anywhere, and Ferry

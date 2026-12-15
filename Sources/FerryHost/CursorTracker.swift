@@ -16,6 +16,10 @@ final class CursorTracker {
     /// Main queue.
     var onNewShape: ((CursorShape) -> Void)?
     var onKnownShape: ((UInt32) -> Void)?
+    /// Main queue. Whether the client is to hear of the pointer now; while
+    /// it is not (another device moved the pointer last), nothing is
+    /// checked, and the shape is told afresh once it is again.
+    var watches: (() -> Bool)?
 
     func start() {
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
@@ -37,6 +41,11 @@ final class CursorTracker {
     }
 
     private func tick() {
+        guard watches?() ?? true else {
+            seed = Int32.min
+            currentID = nil
+            return
+        }
         ticks += 1
         let now = FerryCursorSeed()
         if now == -1 {

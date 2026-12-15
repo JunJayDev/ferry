@@ -72,8 +72,11 @@ public enum FerryPaths {
         return url
     }
 
-    /// Shared secret both ends must hold. Written by Scripts/deploy.sh.
-    public static var secret: URL { support.appendingPathComponent("secret") }
+    #if FERRY_DEV_SECRET
+    /// The development secret both Macs hold, written by Scripts/deploy.sh.
+    /// See `FerrySecurity.developmentKey`.
+    static var secret: URL { support.appendingPathComponent("secret") }
+    #endif
 }
 
 /// Monotonic seconds since boot, the clock every Ferry timestamp uses.

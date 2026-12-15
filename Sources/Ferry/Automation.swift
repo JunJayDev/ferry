@@ -49,6 +49,9 @@ import FerryKit
 ///     {"localKey": 0, "flags": 0}            a real AppKit key press and release,
 ///                                            delivered the way the keyboard's are
 ///     {"logFrame": "tag"}                    log the local frame of that window
+///     {"dropFiles": ["/a", "/b"], "at": [x, y]}  send those files to be dropped
+///                                            there, as letting them go on a
+///                                            fetched window does
 ///     {"place": [x, y, w, h], "in": "Probe"}  give that window this rectangle of
 ///                                            the stage, as a phone does
 ///     {"gesture": "magnify", "value": 0.1, "phase": 2, "at": [x, y]}
@@ -99,14 +102,37 @@ import FerryKit
 ///                                            virtual microphone does
 ///     {"quit": true}
 ///
+/// Several Macs (`--host a --port p --host b --port q`, or "connect"):
+///
+///     {"connect": "127.0.0.1", "port": 27442}   connect another Mac, as choosing it
+///                                            in the list does (pairing if needed)
+///     {"use": "Mock B"}                      later steps without "mac" are about that
+///                                            Mac: its name, address, address:port or port
+///     {…, "mac": "Mock B"}                   this step is about that Mac. Without
+///                                            either, a step that names a window ("pull",
+///                                            "in", "release" …) finds it on any Mac, the
+///                                            first connected first, and the others go to
+///                                            the Mac in front, else the first
+///     {"until": "connected", "count": 2, "timeout": 30}
+///                                            wait until that many Macs are connected
+///     {"until": "connected", "mac": "Mock B"}  wait until that Mac is ("notConnected":
+///                                            until it is not); "windows" with "count":
+///                                            until that many of its (or all) windows
+///                                            are on the screen. The timeout is 30 s
+///     {"disconnect": true, "mac": "Mock B"}  leave that Mac only
+///
 /// Steps talk to the host directly, exactly as the windows' own event
 /// handlers do.
 final class Automation {
     private let steps: [[String: Any]]
     private weak var app: ClientApp?
     private var index = 0
-    /// Top-left corner, on the stage, of the window the last "in" named.
+    /// The Mac later steps are about ("use").
+    private var using: String?
+    /// Top-left corner, on the stage, of the window the last "in" named,
+    /// and that window's Mac: later pointer steps go there.
     private var anchor = CGPoint.zero
+    private weak var anchorLink: MacLink?
     /// For local events: the window and where its top-left corner was on the
     /// local screen at `localDown`.
     private weak var localWindow: MirrorWindow?
@@ -130,20 +156,31 @@ final class Automation {
 
     private func next() {
         guard index < steps.count, let app else { return }
-        let session = app.currentSession
         let step = steps[index]
         index += 1
         var delay = 0.03
 
+        // The Mac this step names, else the one "use" chose, if either.
+        let named = (step["mac"] as? String ?? using).map { name -> MacLink? in
+            let link = app.link(matching: name)
+            if link == nil { Log.error("automation: no Mac matches \(name)") }
+            return link
+        } ?? nil
         if let name = step["in"] as? String, step["localDown"] == nil {
-            if let origin = app.stageOrigin(ofWindowMatching: name) {
+            if let (link, origin) = app.stageOrigin(ofWindowMatching: name, on: named) {
                 anchor = origin
+                anchorLink = link
             } else {
                 Log.error("automation: no mirrored window matches \(name)")
             }
         } else if step["down"] != nil || step["click"] != nil || step["move"] != nil {
             anchor = .zero
+            anchorLink = nil
         }
+        // Where input and requests go: the Mac named, else the one of the
+        // window last named, else the one "use" chose, else the one in front.
+        let target = named ?? anchorLink ?? app.link(matching: nil)
+        let session = target?.session
         func point(_ key: String) -> CGPoint? {
             guard let pair = step[key] as? [Double], pair.count == 2 else { return nil }
             return CGPoint(x: anchor.x + pair[0], y: anchor.y + pair[1])
@@ -164,7 +201,7 @@ final class Automation {
 
         func local(_ type: NSEvent.EventType, _ key: String) {
             guard let pair = step[key] as? [Double], pair.count == 2 else { return }
-            if type == .leftMouseDown, let name = step["in"] as? String, let window = app.mirrorWindow(matching: name) {
+            if type == .leftMouseDown, let name = step["in"] as? String, let window = app.mirrorWindow(matching: name, on: named) {
                 localWindow = window
                 localAnchor = CGPoint(x: window.frame.minX, y: window.frame.maxY)
             }
@@ -184,9 +221,20 @@ final class Automation {
 
         if let seconds = step["wait"] as? Double {
             delay = seconds
+        } else if let what = step["until"] as? String {
+            let timeout = step["timeout"] as? Double ?? 30
+            waitUntil(what, count: step["count"] as? Int, mac: step["mac"] as? String, deadline: uptime() + timeout, since: uptime())
+            return
+        } else if let address = step["connect"] as? String {
+            let port = (step["port"] as? Int).flatMap { UInt16(exactly: $0) }
+            Log.info("automation: connecting to \(address)\(port.map { ":\($0)" } ?? "")")
+            app.connect(address: address, port: port, mayReplace: false, pairIfNeeded: true)
+        } else if let name = step["use"] as? String {
+            using = name
+            Log.info("automation: steps are about \(app.link(matching: name)?.name ?? "no Mac matching \(name)") now")
         } else if let name = step["activate"] as? String {
             NSApp.activate(ignoringOtherApps: true)
-            app.mirrorWindow(matching: name)?.makeKeyAndOrderFront(nil)
+            app.mirrorWindow(matching: name, on: named)?.makeKeyAndOrderFront(nil)
         } else if let code = step["localKey"] as? Int {
             let flags = NSEvent.ModifierFlags(rawValue: UInt((step["flags"] as? Int) ?? 0))
             for type in [NSEvent.EventType.keyDown, .keyUp] {
@@ -205,20 +253,25 @@ final class Automation {
         } else if step["localUp"] != nil {
             local(.leftMouseUp, "localUp")
         } else if let frame = step["place"] as? [Double], frame.count == 4, let name = step["in"] as? String {
-            if let window = app.mirrorWindow(matching: name) {
+            if let window = app.mirrorWindow(matching: name, on: named) {
                 session?.send(.place(windowID: window.remoteID,
                                     frame: StageRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])))
             } else {
                 Log.error("automation: no mirrored window matches \(name)")
             }
+        } else if let paths = step["dropFiles"] as? [String], let at = point("at") {
+            let id = session?.sendFiles(paths.map { RemoteSession.OutgoingFile(url: URL(fileURLWithPath: $0)) }, at: at,
+                                        sent: { ok in Log.info("automation: files sent: \(ok)") })
+            Log.info("automation: drop \(id.map(String.init) ?? "refused") of \(paths.count) files at \(at)")
         } else if let tag = step["logFrame"] as? String {
             if let window = localWindow {
                 Log.info("automation: \(tag): local frame \(window.frame), stage frame \(window.info.frame.cgRect)")
             }
         } else if let text = step["pull"] as? String {
             let needle = text.lowercased()
-            if let match = app.catalog.first(where: { $0.app.lowercased().contains(needle) || $0.title.lowercased().contains(needle) }) {
-                app.pull(match, focus: step["quiet"] as? Bool != true)
+            if let (link, match) = app.catalog(on: named)
+                .first(where: { $0.1.app.lowercased().contains(needle) || $0.1.title.lowercased().contains(needle) }) {
+                link.pull(match, focus: step["quiet"] as? Bool != true)
             } else {
                 Log.error("automation: nothing matches \(text)")
             }
@@ -227,17 +280,17 @@ final class Automation {
         } else if let text = step["search"] as? String {
             app.picker.search = text
         } else if let text = step["open"] as? String {
-            if let match = app.picker.apps.first(where: { $0.matches(text) }) {
-                app.picker.onOpenApp?(match)
+            if let (link, match) = app.launchable(on: named).first(where: { $0.1.matches(text) }) {
+                app.picker.onOpenApp?(link.id, match)
             } else {
                 Log.error("automation: no app matches \(text)")
             }
         } else if let text = step["undock"] as? String {
-            app.takeOutOfDock(matching: text)
+            app.takeOutOfDock(matching: text, on: named)
         } else if let text = step["tile"] as? String {
-            app.clickTile(matching: text)
+            app.clickTile(matching: text, on: named)
         } else if let text = step["release"] as? String {
-            app.release(matching: text)
+            app.release(matching: text, on: named)
         } else if step["list"] != nil {
             app.showPicker()
         } else if step["away"] != nil {
@@ -245,13 +298,13 @@ final class Automation {
         } else if step["handle"] as? String == "sendBack" {
             app.pressHandleSendBack()
         } else if step["handle"] as? String == "show", let name = step["in"] as? String {
-            app.pinHandle(matching: name)
+            app.pinHandle(matching: name, on: named)
         } else if let name = step["closeClick"] as? String {
-            if let window = app.fetchedWindow(matching: name), let button = window.info.closeButton?.cgRect {
+            if let (link, window) = app.fetchedWindow(matching: name, on: named), let button = window.info.closeButton?.cgRect {
                 let screen = CGPoint(x: window.frame.minX + button.midX, y: window.frame.maxY - button.midY)
                 // The click goes to whichever local window is in front there,
                 // as the user's own would.
-                let target = app.frontWindow(at: screen) ?? window
+                let target = app.frontWindow(at: screen, on: link) ?? window
                 Log.info("automation: close click lands on \(target.remoteID), fetched window \(window.remoteID)")
                 for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                     eventNumber += 1
@@ -351,7 +404,7 @@ final class Automation {
         } else if step["menus"] != nil {
             session?.send(.requestMenus)
         } else if let titles = step["menu"] as? [String] {
-            if !app.chooseMenu(titles: titles) {
+            if !app.chooseMenu(titles: titles, on: named) {
                 Log.error("automation: no menu item \(titles)")
             }
         } else if let text = step["clipboard"] as? String {
@@ -361,7 +414,7 @@ final class Automation {
         } else if let name = step["dump"] as? String {
             app.dump(name: name)
         } else if let name = step["windowShot"] as? String, let window = step["in"] as? String {
-            app.windowShot(named: name, matching: window)
+            app.windowShot(named: name, matching: window, on: named)
         } else if let name = step["shots"] as? String {
             app.shootWindows(named: name)
         } else if let name = step["snapshot"] as? String {
@@ -369,7 +422,7 @@ final class Automation {
         } else if let name = step["pickerShot"] as? String {
             app.shootPicker(named: name)
         } else if step["disconnect"] != nil {
-            app.disconnect()
+            if step["mac"] == nil { app.disconnect() } else if let named { app.disconnect(named) }
         } else if let name = step["settingsShot"] as? String {
             app.shootSettings(named: name)
         } else if step["settings"] != nil {
@@ -403,5 +456,33 @@ final class Automation {
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.next() }
+    }
+
+    /// Checks five times a second until the condition holds or time is up,
+    /// then goes on with the next step either way.
+    private func waitUntil(_ what: String, count: Int?, mac: String?, deadline: Double, since: Double) {
+        guard let app else { return }
+        let link = mac.flatMap(app.link(matching:))
+        let met: Bool
+        switch what {
+        case "connected":
+            met = mac == nil ? app.readyCount >= (count ?? 1) : link?.isReady == true
+        case "notConnected":
+            met = link?.isReady != true
+        case "windows":
+            met = app.shownMirrorCount(on: mac == nil ? nil : link) >= (count ?? 1)
+        default:
+            Log.error("automation: cannot wait until \(what)")
+            met = true
+        }
+        let waited = String(format: "%.1f", uptime() - since)
+        if met || uptime() >= deadline {
+            Log.info("automation: until \(what)\(mac.map { " of \($0)" } ?? "")\(count.map { " (\($0))" } ?? ""): \(met ? "met" : "timed out") after \(waited) s")
+            next()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            self?.waitUntil(what, count: count, mac: mac, deadline: deadline, since: since)
+        }
     }
 }

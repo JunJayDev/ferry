@@ -66,6 +66,10 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         }
     }
 
+    func showListenerStatus(_ issue: String?) {
+        if model.listenerIssue != issue { model.listenerIssue = issue }
+    }
+
     var isVisible: Bool { window?.isVisible == true }
 
     /// At launch: comes up when something is missing, the first time, and
@@ -245,6 +249,8 @@ final class SetupWindow: NSObject, NSWindowDelegate {
 }
 
 final class SetupModel: ObservableObject {
+    @Published var listenerIssue: String?
+    var readyToShare: Bool { facts.ready && listenerIssue == nil }
     @Published var facts = HostSetup.Facts(screenRecording: .missing, accessibility: .missing)
     /// Permissions asked for in the last `HostSetup.askPatience` seconds:
     /// their row waits for the system before it offers System Settings.
@@ -322,18 +328,18 @@ struct SetupView: View {
         VStack(spacing: 10) {
             AppIconView(side: 84)
                 .overlay(alignment: .bottomTrailing) {
-                    if model.facts.ready {
+                    if model.readyToShare {
                         AppearingCheck(side: 26)
                             .background(Circle().fill(MacLook.ground).padding(-2))
                             .offset(x: 4, y: 2)
                     }
                 }
-            Text(model.facts.ready ? L("这台 Mac 已准备就绪", "This Mac Is Ready") : L("设置 Ferry Host", "Set Up Ferry Host"))
+            Text(model.readyToShare ? L("这台 Mac 已准备就绪", "This Mac Is Ready") : L("设置 Ferry Host", "Set Up Ferry Host"))
                 .font(.system(size: 24, weight: .bold))
                 .multilineTextAlignment(.center)
-            Text(model.facts.ready
+            Text(model.listenerIssue ?? (model.facts.ready
                  ? L("在另一台 Mac 上打开 Ferry，然后选择下方显示的这台 Mac。", "Open Ferry on the other Mac and choose this Mac below.")
-                 : L("完成设置后，另一台 Mac 即可使用这台 Mac 上的窗口。", "After setup, another Mac can use the windows on this Mac."))
+                 : L("完成设置后，另一台 Mac 即可使用这台 Mac 上的窗口。", "After setup, another Mac can use the windows on this Mac.")))
                 .font(.system(size: 14))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

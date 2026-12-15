@@ -2,7 +2,10 @@ import AppKit
 import FerryKit
 import Network
 
-/// Everything the host does for one connected client.
+/// Everything the host does for one connected client. Several devices
+/// have a session each, side by side, with a stage each; what this Mac has
+/// only once (pointer, keyboard, front app, input source, microphone) they
+/// share through `HostShared`.
 final class Session {
     /// Posted on the main queue when a device was turned away because this
     /// Mac has not allowed Ferry Host yet: the setup window comes forward.
@@ -19,6 +22,31 @@ final class Session {
     private let launchQueue = DispatchQueue(label: "ferry.apps", qos: .userInitiated)
     private(set) var clientName: String?
     private var clientVersion = 0
+    /// The client copes with other devices: it is told `windowTaken`, and
+    /// which device has a window (`Hello.multiDevice`).
+    private(set) var multiDevice = false
+    /// Main queue. There is a stage (being built, or up).
+    private(set) var hasStage = false
+    /// The client's window that last had the keyboard, made the host's key
+    /// window again when the keyboard comes back to this device. Session queue.
+    private var lastFocused: UInt32?
+    /// The input source the client last asked for, selected whenever this
+    /// device has the keyboard. Main queue.
+    private var wantedInputSource: String?
+    /// Input left out while another device held a button or key, since it
+    /// was last said in the log. Session queue.
+    private var leftOut = 0
+    /// The keyboard came here from another device, whose window may be in
+    /// front: before keys or text, this device's window is brought forward.
+    /// Session queue.
+    private var needsFocus = false
+    /// The device's name for the log, on the session queue.
+    private var label = "the client"
+    /// What the other sessions may ask of this one from any queue: its
+    /// device's name and the windows on its stage.
+    private let peerLock = NSLock()
+    private var peerName = ""
+    private var peerDirector: WindowDirector?
     /// The client pulls the windows handed over to it (`Hello.handOver`).
     private(set) var takesHandOver = false
     /// The client's displays' UUIDs (`Hello.displays`).
@@ -50,6 +78,17 @@ final class Session {
     private var stageApps: Set<pid_t> = []
     private let cursor = CursorTracker()
     private let previews = WindowPreviews()
+    private let tunnel: Bool
+    // Session queue. Bulk artwork must not sit ahead of the first picture
+    // on the ordered socket. Keep only the newest request for each item.
+    private var artwork = ArtworkQueue()
+    private var artworkTimer: DispatchWorkItem?
+    private var sentCatalogIcons = Set<Int32>()
+    // The preview request normally follows listWindows on the same connection.
+    // Reuse that scan on windowQueue instead of asking every app twice.
+    private var recentCatalog: (time: Double, ids: [CGWindowID])?
+    /// Files the client drops on a window.
+    private let files = FileReceiver()
     /// Plays the client's microphone to this Mac's apps.
     private let microphone: VirtualMicrophone
     /// The client understands `HostMessage.microphone`, and has been told
@@ -73,16 +112,17 @@ final class Session {
 
     /// When the client last sent mouse or key input. The host's clipboard is
     /// passed to the client only shortly after that: a copy the client's user
-    /// just made, not whatever someone at the host happens to copy.
-    private var lastInput = 0.0
+    /// just made, not whatever someone at the host happens to copy. A window
+    /// that opens shortly after is the user's doing as well.
+    private var lastInput = 0.0 {
+        didSet { active?.director.acted(at: lastInput) }
+    }
     private var clipboardTimer: Timer?
     private var clipboardSeen = Clipboard.changeCount
     /// Change count produced by writing the client's clipboard here.
     private var clipboardApplied = -1
     /// The content last received from or sent to the client.
     private var clipboardDigest: Data?
-    /// The host's input source before the client first changed it.
-    private var inputSourceBefore: String?
 
     /// All called on the main queue.
     var onHello: ((Hello) -> Void)?
@@ -91,9 +131,26 @@ final class Session {
     /// The pointer left or came onto the client at one of its edges.
     var onCrossing: ((PointerCrossing) -> Void)?
 
+    /// The connection itself, for `DeviceProof`.
+    var nw: NWConnection { connection.nw }
+
     init(connection: NWConnection, microphone: VirtualMicrophone) {
         self.connection = FerryConnection(connection, queue: queue)
+        tunnel = TailscaleAddress.contains(connection.endpoint) || SlowLink.commandLineRate != nil
         self.microphone = microphone
+    }
+
+    private func drainArtwork() {
+        guard artworkTimer == nil, !connection.isClosed, !artwork.isEmpty else { return }
+        let message = artwork.next(pending: connection.pendingBytes, now: uptime())
+        if let message { connection.send(message) }
+        guard !artwork.isEmpty else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.artworkTimer = nil
+            self?.drainArtwork()
+        }
+        artworkTimer = work
+        queue.asyncAfter(deadline: .now() + (message == nil ? 0.08 : 0.12), execute: work)
     }
 
     func start() {
@@ -109,11 +166,19 @@ final class Session {
             case .audio:
                 // The client's microphone, sent only once this session has
                 // told it that an app records.
-                guard self.microphoneClient, let (header, samples) = AudioFrameHeader.decode(data) else { return }
+                guard self.microphoneClient, HostShared.host.microphoneHolder === self,
+                      let (header, samples) = AudioFrameHeader.decode(data) else { return }
                 self.microphone.receive(header, samples)
+            case .file:
+                guard let (header, bytes) = FileChunkHeader.decode(data) else { return }
+                self.files.receive(header, bytes)
             case .video, .videoFormat:
                 break
             }
+        }
+        files.onComplete = { [weak self] drop, urls in self?.dropFiles(drop, urls) }
+        files.onFailed = { [weak self] drop in
+            self?.connection.send(HostMessage.filesDropped(FileDropResult(id: drop.id, saved: false, taken: false)))
         }
         connection.onClosed = { [weak self] error in
             Log.info("session: connection closed\(error.map { " (\($0))" } ?? "")")
@@ -128,6 +193,12 @@ final class Session {
         Log.info("session: closing: \(reason)")
         if afterSending { connection.cancelAfterSending() } else { connection.cancel() }
         teardown(completion: completion)
+    }
+
+    /// Main queue. Turns a device away with a word on why.
+    func refuse(_ notice: String, reason: String) {
+        connection.send(HostMessage.notice(notice))
+        close(reason: reason, afterSending: true)
     }
 
     /// Ends a session that was under way, telling a client that knows the
@@ -145,6 +216,10 @@ final class Session {
             return
         }
         ended = true
+        HostShared.host.unregister(self)
+        // The microphone may go to a device still here.
+        HostShared.host.sessions.forEach { $0.refreshMicrophone() }
+        files.cancelAll()
         desktopTimer?.invalidate()
         if let desktopObserver { NotificationCenter.default.removeObserver(desktopObserver) }
         desktopObserver = nil
@@ -162,6 +237,7 @@ final class Session {
         stageWaiters.append(body)
         guard !creatingStage else { return }
         creatingStage = true
+        hasStage = true
 
         let visible = CGSize(width: screen.visibleWidth.rounded(), height: screen.visibleHeight.rounded())
         // The stage refreshes as often as the client's screen can show.
@@ -174,6 +250,7 @@ final class Session {
             self.stageWaiters = []
             guard let stage, !self.ended else {
                 stage?.destroy()
+                self.hasStage = false
                 if !self.ended {
                     self.connection.send(HostMessage.notice(self.text("对方 Mac 没能建立用来放窗口的虚拟显示器。",
                                                                           "The other Mac couldn't create the virtual display for the windows.")))
@@ -182,6 +259,7 @@ final class Session {
             }
 
             let director = WindowDirector(stage: stage, windowsBefore: windowsBefore)
+            director.acted(at: self.lastInput)
             let video = VideoPipeline(stage: stage, director: director, connection: self.connection,
                                       fps: Int(stage.refreshRate), bitrate: 40_000_000)
             let shapes = WindowShapes(scale: stage.scale, displayID: stage.displayID)
@@ -219,6 +297,7 @@ final class Session {
                 self.active = created
                 video.limit(self.videoLimits)
             }
+            self.peerLock.withLock { self.peerDirector = director }
             self.emptySince = uptime()
 
             // Before anything that refers to the stage.
@@ -228,6 +307,9 @@ final class Session {
 
             self.cursor.onNewShape = { [weak self] shape in self?.connection.send(HostMessage.cursor(shape)) }
             self.cursor.onKnownShape = { [weak self] id in self?.connection.send(HostMessage.cursorID(id)) }
+            // The pointer's shape is where the pointer is: with the device
+            // that moved it last.
+            self.cursor.watches = { [weak self] in self.map { HostShared.host.atPointer($0) } ?? false }
             self.cursor.reset()
             self.cursor.start()
             self.clipboardSeen = Clipboard.changeCount
@@ -251,6 +333,14 @@ final class Session {
     private func closeStageIfIdle() {
         guard let emptySince, pullsInFlight == 0, !creatingStage,
               uptime() - emptySince > Self.emptyStageGrace else { return }
+        // Geometry is sent alongside video. With a congested socket it can
+        // lag behind the actual windows by longer than the idle grace.
+        guard let director = peerLock.withLock({ peerDirector }) else { return }
+        let layout = director.stageLayout()
+        guard layout.windows.isEmpty, layout.minimized.isEmpty else {
+            self.emptySince = nil
+            return
+        }
         Log.info("session: the stage is empty; removing it")
         closeStage {
             if !self.ended { self.connection.send(HostMessage.stageClosed) }
@@ -266,24 +356,20 @@ final class Session {
         idleTimer?.invalidate()
         idleTimer = nil
         emptySince = nil
-        // After the windows are home and the app that was in front is in
-        // front again: the input source has to reach that app.
-        let before = inputSourceBefore
-        inputSourceBefore = nil
-        func restoreInputSource() {
-            guard let before else { return }
-            InputSourceSwitch.shared.select(before)
-            Log.info("session: input source back to \(before)")
-        }
+        hasStage = false
         let closing = queue.sync { () -> Active? in
             defer {
                 self.active = nil
                 self.stageApps = []
+                self.needsFocus = false
             }
             return self.active
         }
+        peerLock.withLock { peerDirector = nil }
+        // Whatever it held down is let go below: it keeps no one out.
+        HostShared.host.letGo(self)
         guard let closing else {
-            restoreInputSource()
+            HostShared.host.stageClosed()
             completion?()
             return
         }
@@ -303,7 +389,9 @@ final class Session {
         }
         done.notify(queue: .main) {
             closing.stage.destroy()
-            restoreInputSource()
+            // With the last stage gone, the front app and the input source
+            // of before the first device go back.
+            HostShared.host.stageClosed()
             completion?()
         }
     }
@@ -316,21 +404,41 @@ final class Session {
             Log.info("session: hello from \(hello.clientName)")
             DispatchQueue.main.async { self.onHello?(hello) }
         case .mouse(let event):
+            let input: InputArbiter<Session>.Input
+            switch event.kind {
+            case .move: input = .move
+            case .down: input = .press(button: event.button)
+            case .drag: input = .drag(button: event.button)
+            case .up: input = .release(button: event.button)
+            }
+            guard admit(input, "mouse \(event.kind.rawValue)") else { return }
+            // A click brings forward the window it lands on.
+            if event.kind == .down { needsFocus = false }
             if event.kind != .move { lastInput = uptime() }
             active?.injector.mouse(event)
         case .raw(let event):
+            // Scrolls and gestures, as the system serialized them.
+            guard admit(.action, "gesture") else { return }
             active?.injector.raw(event)
         case .key(let event):
+            guard admit(event.down ? .keyDown(event.keyCode) : .keyUp(event.keyCode), "key") else { return }
+            if event.down { focusIfNeeded() }
             lastInput = uptime()
             active?.injector.key(event)
         case .scroll(let event):
+            guard admit(.action, "scroll") else { return }
             active?.injector.scroll(event)
         case .magnify(let event):
+            guard admit(.action, "magnify") else { return }
             active?.injector.magnify(event)
         case .tap(let event):
+            guard admit(.action, "tap") else { return }
+            needsFocus = false
             lastInput = uptime()
             active?.injector.tap(event)
         case .text(let text):
+            guard admit(.action, "text") else { return }
+            focusIfNeeded()
             lastInput = uptime()
             active?.injector.text(text)
         case .clipboard(let content):
@@ -341,17 +449,41 @@ final class Session {
         case .inputSource(let id):
             DispatchQueue.main.async {
                 guard !self.ended else { return }
-                if self.inputSourceBefore == nil { self.inputSourceBefore = InputSource.currentID }
-                let ok = InputSourceSwitch.shared.select(id)
-                Log.info("session: input source \(id) \(ok ? "selected" : "is not available on this Mac") (was \(self.inputSourceBefore ?? "?"))")
+                self.wantedInputSource = id
+                // Another device typing keeps its own until this one types.
+                guard HostShared.host.atKeyboard(self) else { return }
+                self.selectInputSource()
             }
         case .listWindows:
             let stageBounds = active?.stage.bounds
+            // A client that knows of other devices is told which windows
+            // are on one; another only sees them off its stage.
+            let peers = multiDevice ? HostShared.host.sessions.filter { $0 !== self } : []
             windowQueue.async {
-                let catalog = WindowDirector.catalog(stageBounds: stageBounds)
-                self.connection.send(HostMessage.windowList(windows: catalog.windows, icons: catalog.icons))
+                var catalog = WindowDirector.catalog(stageBounds: stageBounds, iconSide: self.tunnel ? 32 : 64)
+                self.recentCatalog = (uptime(), catalog.windows.map(\.id))
+                var holders: [UInt32: String] = [:]
+                for peer in peers {
+                    let (name, held) = peer.onStage()
+                    for id in held { holders[id] = name }
+                }
+                for index in catalog.windows.indices {
+                    catalog.windows[index].elsewhere = holders[catalog.windows[index].id]
+                }
+                if self.tunnel {
+                    self.queue.async { [windows = catalog.windows, icons = catalog.icons] in
+                        let fresh = icons.filter { self.sentCatalogIcons.insert($0.pid).inserted }
+                        self.connection.send(HostMessage.windowList(windows: windows, icons: fresh))
+                    }
+                } else {
+                    self.connection.send(HostMessage.windowList(windows: catalog.windows, icons: catalog.icons))
+                }
             }
         case .pull(let id, let focus, let screen, let frame):
+            if tunnel {
+                artwork.prioritizeWindow(now: uptime())
+                Log.info("session: pull \(id), \(connection.pendingBytes) bytes pending")
+            }
             DispatchQueue.main.async { self.pull(id, focus: focus, screen: screen, frame: frame?.cgRect) }
         case .place(let id, let frame):
             guard let director = active?.director else {
@@ -365,7 +497,15 @@ final class Session {
             guard let director = active?.director else { return }
             windowQueue.async { director.release(id) }
         case .focus(let id):
+            lastFocused = id
+            // While another device types, its window stays in front; this
+            // one comes forward when this device clicks or types.
             guard let director = active?.director else { return }
+            guard HostShared.host.atKeyboard(self) else {
+                needsFocus = true
+                return
+            }
+            needsFocus = false
             windowQueue.async { director.focus(id) }
         case .requestMenus:
             guard let director = active?.director else { return }
@@ -374,6 +514,7 @@ final class Session {
                 self.connection.send(HostMessage.menus(bar))
             }
         case .chooseMenu(let pid, let path, let titles):
+            guard admit(.action, "menu") else { return }
             lastInput = uptime()
             windowQueue.async {
                 if !MenuReader.choose(pid: pid, path: path, titles: titles) {
@@ -393,10 +534,23 @@ final class Session {
             updateSound()
         case .requestPreviews(let maxSide):
             let stageBounds = active?.stage.bounds
-            windowQueue.async {
-                let ids = WindowDirector.catalog(stageBounds: stageBounds).windows.map(\.id)
-                self.previews.capture(ids, maxSide: maxSide) { [weak self] preview in
-                    self?.connection.send(HostMessage.preview(preview))
+            let generation = artwork.generation
+            windowQueue.async { [self] in
+                let ids: [CGWindowID]
+                if let recent = self.recentCatalog, uptime() - recent.time < 0.5 {
+                    ids = recent.ids
+                } else {
+                    ids = WindowDirector.catalog(stageBounds: stageBounds).windows.map(\.id)
+                }
+                self.recentCatalog = nil
+                self.previews.capture(ids, maxSide: self.tunnel ? min(360, maxSide) : maxSide) { [weak self] preview in
+                    guard let self else { return }
+                    guard self.tunnel else { return self.connection.send(HostMessage.preview(preview)) }
+                    self.queue.async {
+                        guard generation == self.artwork.generation else { return }
+                        self.artwork.enqueue(.preview(preview))
+                        self.drainArtwork()
+                    }
                 }
             }
         case .watchDesktop:
@@ -414,8 +568,18 @@ final class Session {
                 // Only of the apps in the list, not of any file a client names.
                 let listed = Set(AppLauncher.catalog().map(\.path))
                 for path in paths where listed.contains(path) {
-                    guard let png = AppLauncher.icon(path: path, side: min(max(side, 16), 256)) else { continue }
-                    self.connection.send(HostMessage.launchIcon(LaunchIcon(path: path, png: png)))
+                    guard !self.connection.isClosed else { break }
+                    let pixels = min(max(side, 16), self.tunnel ? 64 : 256)
+                    guard let png = AppLauncher.icon(path: path, side: pixels) else { continue }
+                    let message = HostMessage.launchIcon(LaunchIcon(path: path, png: png))
+                    if self.tunnel {
+                        self.queue.async {
+                            self.artwork.enqueue(message)
+                            self.drainArtwork()
+                        }
+                    } else {
+                        self.connection.send(message)
+                    }
                 }
             }
         case .openApp(let path):
@@ -423,12 +587,40 @@ final class Session {
             AppLauncher.open(path: path, queue: launchQueue) { opened in
                 self.connection.send(HostMessage.appOpened(opened))
             }
+        case .dropFiles(let drop):
+            files.begin(drop)
         case .ping(let id, let clientTime):
             connection.send(HostMessage.pong(id: id, clientTime: clientTime, hostTime: uptime()))
         case .crossing(let crossing):
             DispatchQueue.main.async {
                 guard !self.ended else { return }
                 self.onCrossing?(crossing)
+            }
+        }
+    }
+
+    /// The files of a drop are in Downloads: they are dropped where they
+    /// were let go on the client, if that is on a window on the stage.
+    /// Called on the receiver's queue.
+    private func dropFiles(_ drop: FileDrop, _ urls: [URL]) {
+        queue.async {
+            guard !self.ended, let stage = self.active?.stage else {
+                return self.connection.send(HostMessage.filesDropped(FileDropResult(id: drop.id, saved: true, taken: false)))
+            }
+            let point = stage.global(CGPoint(x: drop.x, y: drop.y))
+            // A window that opens for them is the client's doing.
+            self.lastInput = uptime()
+            DispatchQueue.main.async {
+                // On the desktop Finder would move them to the Desktop folder.
+                guard !ServerWindow.desktop(at: point) else {
+                    Log.info("files: drop \(drop.id) is on the desktop; left in Downloads")
+                    return self.connection.send(HostMessage.filesDropped(FileDropResult(id: drop.id, saved: true, taken: false)))
+                }
+                FileDropper.shared.drop(urls, at: point) { taken in
+                    Log.info("files: drop \(drop.id) \(taken ? "taken" : "not taken") at \(Int(point.x)),\(Int(point.y))")
+                    self.queue.async { self.lastInput = uptime() }
+                    self.connection.send(HostMessage.filesDropped(FileDropResult(id: drop.id, saved: true, taken: taken)))
+                }
             }
         }
     }
@@ -450,13 +642,38 @@ final class Session {
                 self.connection.send(HostMessage.pulled(windowID: id, ok: false, message: self.text("对方 Mac 没能准备好。", "The other Mac couldn't get ready.")))
                 return
             }
+            // A window on another device's stage comes over: the later
+            // device takes it, the earlier one lets it go and is told.
+            let peers = HostShared.host.sessions.filter { $0 !== self }
+            let name = self.clientName ?? "?"
             self.windowQueue.async {
+                var from: (peer: Session, home: WindowDirector.Home)?
+                for peer in peers {
+                    if let saved = peer.surrender(id) {
+                        from = (peer, saved)
+                        break
+                    }
+                }
                 do {
-                    try active.director.pull(id, focus: focus, frame: frame, home: home)
+                    try active.director.pull(id, focus: focus, frame: frame, home: from?.home.frame ?? home)
                     self.connection.send(HostMessage.pulled(windowID: id, ok: true, message: nil))
+                    if focus { self.queue.async { self.lastFocused = id } }
+                    if let from {
+                        Log.info("session: \(name) takes \(id) from \(from.peer.peerLabel)")
+                        let title = active.director.stageLayout().windows.first { $0.id == id }?.title ?? ""
+                        from.peer.taken(id, title: title, by: name)
+                    }
                 } catch {
+                    if let from {
+                        // Still on the other stage: it stays the other device's.
+                        _ = active.director.surrender(id)
+                        from.peer.takeBack(id, from.home)
+                    }
                     Log.error("session: pull \(id) failed: \(error)")
-                    self.connection.send(HostMessage.pulled(windowID: id, ok: false, message: "\(error)"))
+                    let message = (error as? WindowDirector.PullError) == .ferrys
+                        ? self.text("这是 Ferry 自己的窗口，不能拿到其他设备上。", "This window belongs to Ferry and can't be moved to another device.")
+                        : "\(error)"
+                    self.connection.send(HostMessage.pulled(windowID: id, ok: false, message: message))
                 }
                 DispatchQueue.main.async {
                     self.pullsInFlight -= 1
@@ -473,7 +690,9 @@ final class Session {
         let count = Clipboard.changeCount
         guard count != clipboardSeen else { return }
         clipboardSeen = count
-        guard count != clipboardApplied, uptime() - lastInput < 3, let content = Clipboard.read() else { return }
+        // Copied by whoever has the keyboard: their device gets it.
+        guard count != clipboardApplied, uptime() - lastInput < 3, HostShared.host.atKeyboard(self),
+              let content = Clipboard.read() else { return }
         let digest = content.digest
         guard digest != clipboardDigest else { return }
         clipboardDigest = digest
@@ -489,6 +708,10 @@ final class Session {
         guard !ended else { return }
         clientName = hello.clientName
         clientVersion = hello.version
+        multiDevice = hello.multiDevice == true
+        let name = hello.clientName
+        queue.async { self.label = name }
+        peerLock.withLock { peerName = name }
         takesHandOver = hello.handOver == true
         clientDisplays = hello.displays ?? []
         let limits = hello.video ?? VideoLimits()
@@ -514,7 +737,11 @@ final class Session {
             screenRecording: Permissions.screenRecording,
             accessibility: Permissions.accessibility,
             tailscaleAddress: RemoteAccess.tailscaleAddress, appIcons: true, desktop: true, handOver: true, apps: true,
-            videoLimits: true)))
+            videoLimits: true, files: true, multiDevice: true)))
+        HostShared.host.register(self)
+        // Who has the microphone may have changed: the one that came last
+        // has it while nobody types.
+        HostShared.host.sessions.forEach { $0.refreshMicrophone() }
         // An older client would not understand it.
         guard hello.version >= Ferry.microphoneVersion else { return }
         let state = microphone.facts.state
@@ -565,10 +792,102 @@ final class Session {
         queue.async { self.sendMicrophone(state) }
     }
 
-    /// Session queue.
+    /// Any queue. The microphone may have gone to another device.
+    func refreshMicrophone() {
+        microphoneChanged(microphone.facts.state)
+    }
+
+    /// Session queue. One device's microphone plays into this Mac at a
+    /// time: the others are told no app is listening, and send nothing.
     private func sendMicrophone(_ state: MicrophoneState) {
-        guard microphoneClient, state != microphoneSent else { return }
+        guard microphoneClient else { return }
+        let state = HostShared.host.microphoneHolder === self ? state : MicrophoneState(device: state.device, recording: [])
+        guard state != microphoneSent else { return }
         microphoneSent = state
         connection.send(HostMessage.microphone(state))
+    }
+
+    // MARK: Other devices
+
+    /// Session queue. Whether this input goes through, the other devices
+    /// considered, and what comes with the keyboard arriving here.
+    private func admit(_ input: InputArbiter<Session>.Input, _ what: String) -> Bool {
+        let (verdict, fromAnother) = HostShared.host.admit(input, from: self)
+        guard case .accepted(let keyboard, _) = verdict else {
+            leftOut += 1
+            if leftOut == 1 { Log.info("session: \(what) from \(label) left out: another device holds a button or key") }
+            return false
+        }
+        if leftOut > 1 { Log.info("session: \(leftOut) inputs from \(label) left out in all") }
+        leftOut = 0
+        if keyboard { keyboardArrived(fromAnother: fromAnother) }
+        return true
+    }
+
+    /// Session queue. This device has the keyboard now.
+    private func keyboardArrived(fromAnother: Bool) {
+        if fromAnother { needsFocus = true }
+        DispatchQueue.main.async {
+            guard !self.ended else { return }
+            // Typing goes on in this device's language.
+            if fromAnother { self.selectInputSource() }
+            // The microphone goes with the keyboard.
+            HostShared.host.sessions.forEach { $0.refreshMicrophone() }
+        }
+    }
+
+    /// Session queue. Before keys or text, when another device's window
+    /// may be in front: this device's window is made key again.
+    private func focusIfNeeded() {
+        guard needsFocus else { return }
+        needsFocus = false
+        guard let director = active?.director else { return }
+        guard let id = lastFocused ?? director.stageLayout().windows.first(where: { $0.layer == 0 })?.id else { return }
+        windowQueue.sync { director.focus(id) }
+    }
+
+    /// Main queue. The input source this device asked for, now that it has
+    /// the keyboard.
+    private func selectInputSource() {
+        guard let id = wantedInputSource else { return }
+        HostShared.host.noteInputSource()
+        let ok = InputSourceSwitch.shared.select(id)
+        Log.info("session: input source \(id) \(ok ? "selected" : "is not available on this Mac") for \(clientName ?? "the client")")
+    }
+
+    /// Any queue. The device's name and the windows on its stage, for
+    /// another device's window list.
+    func onStage() -> (name: String, windows: Set<UInt32>) {
+        peerLock.withLock { (peerName, peerDirector?.held ?? []) }
+    }
+
+    /// Any queue. The device's name, for the log.
+    var peerLabel: String { peerLock.withLock { peerName } }
+
+    /// Windows queue of the device taking it. Another device takes a
+    /// window on this stage: it is no longer this stage's to send home.
+    func surrender(_ id: UInt32) -> WindowDirector.Home? {
+        peerLock.withLock { peerDirector }?.surrender(id)
+    }
+
+    /// Windows queue. The other device could not take it after all.
+    func takeBack(_ id: UInt32, _ saved: WindowDirector.Home) {
+        peerLock.withLock { peerDirector }?.takeBack(id, saved)
+    }
+
+    /// Any queue. Another device took one of this device's windows. A
+    /// client that knows of other devices closes it and says so itself;
+    /// an older one sees it leave the stage and is told why.
+    func taken(_ id: UInt32, title: String, by device: String) {
+        DispatchQueue.main.async {
+            guard !self.ended else { return }
+            let message = self.multiDevice
+                ? HostMessage.windowTaken(WindowTaken(windowID: id, by: device, title: title))
+                : HostMessage.notice(DeviceNotice.taken(title: title, by: device, chinese: self.clientChinese))
+            self.queue.async {
+                if self.lastFocused == id { self.lastFocused = nil }
+                self.connection.send(message)
+            }
+        }
     }
 }

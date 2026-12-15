@@ -64,15 +64,31 @@ public struct Hello: Codable {
     /// says `videoLimits` keeps to them and takes later changes as
     /// `ClientMessage.videoLimits`; an older one ignores them.
     public var video: VideoLimits?
+    /// The client's own id: the identity it pairs under. With `proof`, the
+    /// host can tell which device a connection is, so that the same device
+    /// coming back replaces its own earlier connection and nobody else's.
+    public var device: String?
+    /// The client's key applied to a secret both ends of this one TLS
+    /// connection export (`DeviceProof`): which of the host's keys the
+    /// connection was made with. Filled in by `RemoteSession` once the
+    /// connection is up.
+    public var proof: String?
+    /// True when the client understands `HostMessage.windowTaken` and
+    /// `WindowInfo.elsewhere`: a host serving several devices at once tells
+    /// it so instead of with a notice.
+    public var multiDevice: Bool?
 
     public init(version: Int, clientName: String, language: String? = Language.code, handOver: Bool? = nil,
-                displays: [String]? = nil, video: VideoLimits? = nil) {
+                displays: [String]? = nil, video: VideoLimits? = nil, device: String? = nil,
+                multiDevice: Bool? = nil) {
         self.version = version
         self.clientName = clientName
         self.language = language
         self.handOver = handOver
         self.displays = displays
         self.video = video
+        self.device = device
+        self.multiDevice = multiDevice
     }
 }
 
@@ -316,6 +332,9 @@ public enum ClientMessage: Codable {
     /// New limits on the pictures. Only for a host whose `Welcome` says
     /// `videoLimits`.
     case videoLimits(VideoLimits)
+    /// Files let go on a window; their bytes follow in `.file` frames. Only
+    /// for a host whose `Welcome` says `files`.
+    case dropFiles(FileDrop)
     case ping(id: UInt32, clientTime: Double)
     /// The pointer left or came onto this Mac at a left or right edge, for
     /// the host to learn which side this Mac is on. Sent only to a host
@@ -348,10 +367,16 @@ public struct Welcome: Codable {
     /// True when the host keeps to `Hello.video` and takes
     /// `ClientMessage.videoLimits`.
     public var videoLimits: Bool?
+    /// True when the host takes `dropFiles` and `.file` frames.
+    public var files: Bool?
+    /// True when the host serves several devices at once: another device
+    /// may take one of this client's windows (`windowTaken`), and the window
+    /// list says which windows are on another device (`WindowInfo.elsewhere`).
+    public var multiDevice: Bool?
 
     public init(version: Int, hostName: String, screenRecording: Bool, accessibility: Bool,
                 tailscaleAddress: String? = nil, appIcons: Bool? = nil, desktop: Bool? = nil, handOver: Bool? = nil,
-                apps: Bool? = nil, videoLimits: Bool? = nil) {
+                apps: Bool? = nil, videoLimits: Bool? = nil, files: Bool? = nil, multiDevice: Bool? = nil) {
         self.version = version
         self.hostName = hostName
         self.screenRecording = screenRecording
@@ -362,6 +387,8 @@ public struct Welcome: Codable {
         self.handOver = handOver
         self.apps = apps
         self.videoLimits = videoLimits
+        self.files = files
+        self.multiDevice = multiDevice
     }
 }
 
@@ -393,11 +420,15 @@ public struct WindowInfo: Codable, Identifiable, Equatable {
     public var title: String
     public var width: Double
     public var height: Double
+    /// On this client's own stage.
     public var onStage: Bool
     public var minimized: Bool
+    /// The name of another device that has the window now, from a host
+    /// that serves several at once. Fetching it takes it from there.
+    public var elsewhere: String?
 
     public init(id: UInt32, pid: Int32, app: String, bundleID: String?, title: String,
-                width: Double, height: Double, onStage: Bool, minimized: Bool) {
+                width: Double, height: Double, onStage: Bool, minimized: Bool, elsewhere: String? = nil) {
         self.id = id
         self.pid = pid
         self.app = app
@@ -407,6 +438,23 @@ public struct WindowInfo: Codable, Identifiable, Equatable {
         self.height = height
         self.onStage = onStage
         self.minimized = minimized
+        self.elsewhere = elsewhere
+    }
+}
+
+/// Another device fetched one of this client's windows: the window has
+/// left this client's stage for that device's.
+public struct WindowTaken: Codable, Equatable {
+    public var windowID: UInt32
+    /// The other device's name, as it says in its hello.
+    public var by: String
+    /// The window's title, for saying which window went.
+    public var title: String
+
+    public init(windowID: UInt32, by: String, title: String) {
+        self.windowID = windowID
+        self.by = by
+        self.title = title
     }
 }
 
@@ -778,10 +826,17 @@ public enum HostMessage: Codable {
     /// faces the client: pull it and put it against the matching edge. Sent
     /// only to clients whose `Hello.handOver` is true.
     case handOver(HandOver)
+    /// How a `dropFiles` went.
+    case filesDropped(FileDropResult)
+    /// Another device fetched one of this client's windows. Sent only to
+    /// clients whose `Hello.multiDevice` is true; others get a `notice`.
+    case windowTaken(WindowTaken)
 }
 
 public enum Farewell: String, Codable {
-    /// Another client connected; the host serves one at a time.
+    /// Another connection took this one's place: on a host that serves one
+    /// device at a time any other device, on one that serves several the
+    /// same device connecting again.
     case replaced
     /// Ferry Host is quitting.
     case quitting

@@ -31,7 +31,7 @@
 <td width="33%" valign="top"><img src=".github/assets/icons/home.svg" width="40" height="40" alt=""><br><b>At home on this Mac</b><br>Menus appear in this Mac's menu bar, each app gets its own Dock icon, and every key including ⌘Q, ⌘W, and ⌘M goes to the app.</td>
 </tr>
 <tr>
-<td width="33%" valign="top"><img src=".github/assets/icons/clipboard.svg" width="40" height="40" alt=""><br><b>Clipboard both ways</b><br>Copy and paste text and images between both Macs.</td>
+<td width="33%" valign="top"><img src=".github/assets/icons/clipboard.svg" width="40" height="40" alt=""><br><b>Clipboard and files</b><br>Copy text and images between Macs. Drag files onto a remote window to send them to the other Mac.</td>
 <td width="33%" valign="top"><img src=".github/assets/icons/sound.svg" width="40" height="40" alt=""><br><b>Sound and microphone</b><br>Remote apps with a window here play their sound on this Mac, and remote apps can use this Mac's microphone.</td>
 <td width="33%" valign="top"><img src=".github/assets/icons/lock.svg" width="40" height="40" alt=""><br><b>Pair once, encrypted</b><br>Confirm a 6-digit code to pair; all communication is TLS-encrypted, with no account required and no servers of our own.</td>
 </tr>
@@ -44,7 +44,9 @@
 
 ## How it works
 
-When you bring over the first window, Ferry Host creates a virtual display on the other Mac matching the usable area of this Mac's screen and moves the window there. Only the area around the windows is sent as HEVC video—along with window outlines, sound, menus, and pointer shapes—while only input and active microphone audio go back. The video bit rate follows the network, so the picture softens on a slow connection rather than falling behind.
+Connect to up to four Macs at once. The window list groups apps and windows by Mac. Each Mac running Ferry Host 0.5.0 can also share windows with up to four connected devices. If another device opens a window you’re using, that window moves over and your other windows stay put.
+
+When you bring over the first window, Ferry Host creates a virtual display on the other Mac for your device. It sends the area around your windows as HEVC video, along with sound, menus and pointer shapes. On Tailscale connections, Ferry starts at a lower bit rate and adjusts as it measures how much data the connection can carry.
 
 ## Get started
 
@@ -145,9 +147,9 @@ Ferry is free and open source under the GPL-3.0 license.
 
 - While you work in a remote window, Ferry uses the other Mac's single pointer, so someone sitting at that Mac cannot use it at the same time (it returns to where it was afterward).
 - The first window takes about two seconds to appear while the virtual display is created.
-- Files cannot be dragged or pasted between the two Macs.
+- Drag files onto a remote window to send them to the other Mac’s Downloads folder. Ferry also offers them to the app under the pointer. File transfers work in one direction, up to 4 GB and 500 files per drop. Compress folders first.
 - Sound from remote apps continues to play on the other Mac's own speakers as well.
-- The other Mac serves one device at a time; a newer connection takes over.
+- Earlier versions of Ferry Host accept one device at a time. Update the Mac sharing its windows to use multiple devices and receive files.
 - On macOS 27, a system "being shared" capsule covers a captured window's red, yellow, and green buttons; use Send Back, ⌘W, and ⌘M instead.
 
 </details>

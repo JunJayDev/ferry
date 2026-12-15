@@ -91,6 +91,14 @@ public final class RemoteSession {
     /// The host's answer to `place`: the window, and the rectangle it took.
     public var onPlaced: ((UInt32, StageRect?) -> Void)?
     public var onPreview: ((WindowPreview) -> Void)?
+    /// How a drop of files went on the host (`sendFiles`).
+    public var onFilesDropped: ((FileDropResult) -> Void)?
+    /// Another device fetched one of this client's windows from the host.
+    /// Only from a host that serves several devices, to a client whose
+    /// hello says `multiDevice`.
+    public var onWindowTaken: ((WindowTaken) -> Void)?
+    /// Main queue: the host takes dropped files.
+    public private(set) var takesFiles = false
     /// The host's virtual microphone and who records from it. A host older
     /// than version 5 never says.
     public var onMicrophone: ((MicrophoneState) -> Void)?
@@ -130,7 +138,9 @@ public final class RemoteSession {
         self.port = port
     }
 
-    /// `key` is the pairing key for this host, or the Scripts/deploy.sh secret.
+    /// `key` is the pairing key for this host, or the Scripts/deploy.sh
+    /// secret. The hello goes out with the proof of which key this is
+    /// (`DeviceProof`), and with the device's id when the key names it.
     public func connect(hello: Hello, key: FerrySecurity.PreSharedKey) {
         DispatchQueue.main.async { self.onState?(.connecting) }
         let nw = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!,
@@ -156,6 +166,9 @@ public final class RemoteSession {
             guard let self else { return }
             Log.info("net: connected to \(self.host):\(self.port)")
             self.greeted = true
+            var hello = hello
+            if hello.device == nil, !key.isLegacy { hello.device = key.identity }
+            hello.proof = DeviceProof.make(with: key, on: nw)
             connection.send(ClientMessage.hello(hello))
             self.startPings()
         }
@@ -259,6 +272,8 @@ public final class RemoteSession {
             if let format = VideoFormat.decode(data) { decoder.configure(format) }
         case .audio:
             if let (header, samples) = AudioFrameHeader.decode(data) { audio?.receive(header, samples) }
+        case .file:
+            break
         case .control:
             do {
                 handle(try JSONDecoder().decode(HostMessage.self, from: data))
@@ -280,7 +295,10 @@ public final class RemoteSession {
         case .welcome(let welcome):
             welcomed = true
             Log.info("net: welcome from \(welcome.hostName)")
-            DispatchQueue.main.async { self.onState?(.ready(welcome)) }
+            DispatchQueue.main.async {
+                self.takesFiles = welcome.files == true
+                self.onState?(.ready(welcome))
+            }
         case .stage(let stage):
             Log.info("net: stage \(stage.width)x\(stage.height), visible \(stage.visible)")
             DispatchQueue.main.async { self.onStage?(stage) }
@@ -334,6 +352,12 @@ public final class RemoteSession {
             DispatchQueue.main.async { self.onHandOver?(over) }
         case .cursorVisible:
             break
+        case .filesDropped(let result):
+            Log.info("net: drop \(result.id): saved \(result.saved), taken \(result.taken)")
+            DispatchQueue.main.async { self.onFilesDropped?(result) }
+        case .windowTaken(let taken):
+            Log.info("net: \(taken.by) took window \(taken.windowID)")
+            DispatchQueue.main.async { self.onWindowTaken?(taken) }
         }
     }
 
@@ -405,4 +429,85 @@ public final class RemoteSession {
         if let onStats { DispatchQueue.main.async { onStats(delay / 1000, rate) } }
         stats = Stats()
     }
+}
+
+// MARK: - Dropped files
+
+extension RemoteSession {
+    /// A file to send: where it is on this device, and the name it gets on the host.
+    public struct OutgoingFile {
+        public var url: URL
+        public var name: String
+
+        public init(url: URL, name: String? = nil) {
+            self.url = url
+            self.name = name ?? url.lastPathComponent
+        }
+    }
+
+    /// Sends `files` to be dropped at `point` (stage points), for a host that
+    /// `takesFiles`. Their bytes go out in pieces, each only once what was
+    /// sent before has left, so that touches and keys are never stuck behind a
+    /// large file. `progress` (0 to 1) and `sent` are called on the
+    /// main queue; `sent` is false when a file could not be read or the
+    /// connection ended. The host's answer arrives at `onFilesDropped`.
+    /// Returns the drop's id, or nil when there was nothing to send.
+    @discardableResult
+    public func sendFiles(_ files: [OutgoingFile], at point: CGPoint,
+                          progress: @escaping (Double) -> Void = { _ in },
+                          sent: @escaping (Bool) -> Void = { _ in }) -> UInt32? {
+        guard let connection else { return nil }
+        let sizes = files.map { (try? $0.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil }
+        guard !files.isEmpty, files.count <= FileDrop.maxFiles, sizes.allSatisfy({ $0 != nil }) else { return nil }
+        let id = UInt32.random(in: 1...UInt32.max)
+        let drop = FileDrop(id: id, x: point.x, y: point.y,
+                            files: zip(files, sizes).map { FileDrop.File(name: FileDrop.safeName($0.name), size: $1 ?? 0) })
+        guard drop.totalSize <= FileDrop.limit else { return nil }
+        send(.dropFiles(drop))
+        Log.info("net: drop \(id): \(files.count) files, \(drop.totalSize) bytes at \(point)")
+        let total = max(drop.totalSize, 1)
+        Self.fileQueue.async {
+            // Two pieces at most on their way: what is sent next waits for
+            // the one before the last to leave.
+            // (Made empty and filled: one made with a count may not go away
+            // below that count, as it would if the link ended mid-file.)
+            let window = DispatchSemaphore(value: 0)
+            window.signal()
+            window.signal()
+            var done = 0
+            var lastReport = 0.0
+            func finish(_ ok: Bool) { DispatchQueue.main.async { sent(ok) } }
+            // An empty file needs no bytes: the host has it from the list.
+            for (index, file) in files.enumerated() where drop.files[index].size > 0 {
+                guard let handle = try? FileHandle(forReadingFrom: file.url) else { return finish(false) }
+                defer { try? handle.close() }
+                let size = drop.files[index].size
+                var offset = 0
+                while offset < size {
+                    while window.wait(timeout: .now() + 0.5) == .timedOut {
+                        if connection.isClosed { return finish(false) }
+                    }
+                    if connection.isClosed { return finish(false) }
+                    // Exactly the size announced, even if the file has changed since.
+                    guard let bytes = try? handle.read(upToCount: min(FileChunkHeader.chunk, size - offset)),
+                          !bytes.isEmpty else { return finish(false) }
+                    let header = FileChunkHeader(drop: id, file: UInt16(index), offset: UInt64(offset))
+                    connection.send(.file, header.encoded(with: bytes)) { window.signal() }
+                    offset += bytes.count
+                    done += bytes.count
+                    let now = uptime()
+                    if now - lastReport > 0.1 {
+                        lastReport = now
+                        let share = Double(done) / Double(total)
+                        DispatchQueue.main.async { progress(share) }
+                    }
+                }
+            }
+            DispatchQueue.main.async { progress(1) }
+            finish(true)
+        }
+        return id
+    }
+
+    private static let fileQueue = DispatchQueue(label: "ferry.client.files", qos: .utility)
 }

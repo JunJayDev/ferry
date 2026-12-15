@@ -31,6 +31,7 @@ let package = Package(
         // Test target app: shows a known picture and logs every event it receives.
         .executableTarget(name: "FerryProbe", dependencies: ["FerryKit"]),
         .testTarget(name: "FerryKitTests", dependencies: ["FerryKit"]),
+        .testTarget(name: "FerryClientKitTests", dependencies: ["FerryClientKit"]),
     ],
     swiftLanguageModes: [.v5]
 )

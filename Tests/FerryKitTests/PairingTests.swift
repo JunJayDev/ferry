@@ -64,6 +64,45 @@ private final class EchoServer {
 }
 
 final class SessionListenerTests: XCTestCase {
+    func testSharingWaitsForBothPortsAndRecoversAfterConflicts() throws {
+        let occupied = try (0..<2).map { _ in try NWListener(using: .tcp, on: .any) }
+        let reservations = expectation(description: "both temporary ports reserved")
+        reservations.expectedFulfillmentCount = occupied.count
+        for blocker in occupied {
+            blocker.newConnectionHandler = { $0.cancel() }
+            blocker.stateUpdateHandler = { if case .ready = $0 { reservations.fulfill() } }
+            blocker.start(queue: .main)
+        }
+        defer { occupied.forEach { $0.cancel() } }
+        wait(for: [reservations], timeout: 5)
+        let session = SessionListener(port: try XCTUnwrap(occupied[0].port).rawValue, service: nil)
+        let host = TestMac("Test Host")
+        let pairing = try PairingServer(identity: host.identity, store: host.store,
+                                        port: try XCTUnwrap(occupied[1].port).rawValue)
+        defer { session.stop(); pairing.stop() }
+        let conflicts = expectation(description: "each listener detects address in use")
+        conflicts.expectedFulfillmentCount = 2
+        let sessionReady = expectation(description: "session recovered")
+        let pairingReady = expectation(description: "pairing recovered")
+        session.onStateChange = { if $0 == .portInUse { conflicts.fulfill() } }
+        pairing.onStateChange = { if $0 == .portInUse { conflicts.fulfill() } }
+        session.onReady = { _ in sessionReady.fulfill() }
+        pairing.onReady = { _ in pairingReady.fulfill() }
+        session.start(keys: [])
+        pairing.start()
+        wait(for: [conflicts], timeout: 5)
+        let conflictMessage = try XCTUnwrap(SharingListeners(session: session.state, pairing: pairing.state).statusMessage)
+        XCTAssertTrue(conflictMessage.contains("7420"))
+        XCTAssertTrue(conflictMessage.contains("7421"))
+        occupied[0].cancel()
+        wait(for: [sessionReady], timeout: 6)
+        XCTAssertEqual(pairing.state, .portInUse)
+        XCTAssertNotNil(SharingListeners(session: session.state, pairing: pairing.state).statusMessage)
+        occupied[1].cancel()
+        wait(for: [pairingReady], timeout: 8)
+        XCTAssertNil(SharingListeners(session: session.state, pairing: pairing.state).statusMessage)
+    }
+
     func testEveryKeyIsAcceptedByItsIdentityAndNothingElse() {
         let a = FerrySecurity.PreSharedKey(identity: UUID().uuidString, secret: randomKey())
         let b = FerrySecurity.PreSharedKey(identity: UUID().uuidString, secret: randomKey())

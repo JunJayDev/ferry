@@ -5,7 +5,19 @@ import Network
 
 // A stand-in for Ferry Host: made-up windows that draw what they are sent.
 //
-//   swift run FerryMock [--port 7420] [--name "Ferry Mock"] [--advertise]
+//   swift run FerryMock [--port <session-port>] [--name "Ferry Mock"] [--advertise]
+//
+// Several devices: served at once, as Ferry Host serves them (up to
+// Ferry.maxDevices; a window fetched by a second device leaves the first,
+// which is told with windowTaken or, if older, a notice; the window list
+// says which device has a window; input from one device while another holds
+// a button or key is left out). --single serves one at a time instead, the
+// newest replacing the one before, as a host before several devices did.
+//
+// Pairing: --pair-delay <seconds> is how long its user takes to allow it
+// (1); --pairing-only takes no shared secret, so every new device pairs;
+// --state <dir> keeps its identity and pairings there instead of in the
+// temporary folder, so a new folder is a Mac no device has paired with.
 //
 // Sound, for testing a client's:
 //
@@ -27,9 +39,22 @@ import Network
 //                             them and their menus (DemoWindows.swift); the
 //                             host is called "Mac mini" unless --name says
 //   --appearance light|dark   how those windows look (light)
+//   --demo-language zh        those windows, their apps and menus in Chinese
+//   --demo-set code           instead, the windows of a Mac someone writes an
+//                             app on: in Terminal a coding agent at work,
+//                             another asking to be allowed an edit, and a
+//                             build; and Xcode (the iPhone and iPad app's
+//                             App Store pictures)
+//   --demo-font 20            that set's Terminal font, in points (15);
+//                             Xcode's is nine tenths of it
 //   --demo-pictures <dir>     writes those windows' pictures, their icons
 //                             and windows.json into <dir> and exits, without
 //                             serving anything (Scripts/readme-demo.sh)
+//   --first-frame-delay <s>   send the initial layout immediately, but hold
+//                             back its picture to exercise slow first decode
+//   --move-reply early|late|refused
+//                             simulate a move refusal before or after a
+//                             successful move, or a genuinely refused move
 //
 // As a Mac on macOS 27 does while its display is captured:
 //
@@ -73,8 +98,10 @@ struct MockWindow {
     var maxSize: CGSize
     var color: NSColor
     var bundleID: String?
-    /// On the stage, in stage points; nil while not fetched.
+    /// On the stage of the client `holder`, in stage points; nil while not fetched.
     var frame: CGRect?
+    /// The `MockClient.number` of the device it is on, nil while at home.
+    var holder: Int?
     var home = CGRect(x: 80, y: 80, width: 900, height: 640)
     var scroll = CGPoint.zero
     var typed = ""
@@ -87,13 +114,61 @@ struct MockWindow {
     }
 }
 
+/// One device the mock serves: its connection and what is its own, as a
+/// host's session has: a stage, its picture, a menu or dialog open there.
+final class MockClient {
+    private static var made = 0
+    let number: Int
+    let connection: FerryConnection
+    let name: String
+    let chinese: Bool
+    /// Its hello asked for `windowTaken` and `elsewhere`.
+    let multiDevice: Bool
+    /// The usable part of its stage, below a made-up menu bar.
+    var stage: CGRect?
+    var encoder: Encoder?
+    var encoderSize = (0, 0)
+    var seq: UInt32 = 0
+    var wantKeyframe = true
+    var firstPictureDue: Double?
+    var dirty = false
+    /// A menu opened by a right click: a floating window of its own.
+    var menu: (frame: CGRect, owner: UInt32)?
+    var dialog: CGRect?
+    /// Drops whose bytes are coming in, and how many of each file are in.
+    var drops: [UInt32: (drop: FileDrop, received: [Int])] = [:]
+    var desktopWatched = false
+
+    init(_ connection: FerryConnection, hello: Hello, multiDevice: Bool) {
+        Self.made += 1
+        number = Self.made
+        self.connection = connection
+        name = hello.clientName
+        chinese = hello.language == "zh"
+        self.multiDevice = multiDevice
+    }
+
+    func send(_ message: HostMessage) { connection.send(message) }
+}
+
 final class MockHost {
     private let queue = DispatchQueue.main
     private let identity: DeviceIdentity
     private let store: PairingStore
     private let listener: SessionListener
     private let pairing: PairingServer
-    private var connection: FerryConnection?
+    /// The devices served, as the host's table of them (`DeviceTable`).
+    private var clients = DeviceTable<MockClient>()
+    /// Who has the pointer and the keyboard, as on the host.
+    private var arbiter = InputArbiter<MockClient>()
+    /// --single: as a host from before several devices: one device at a
+    /// time, the newest replacing the one before, no `windowTaken`.
+    var single = false
+    var firstFrameDelay = 0.0
+    enum MoveReply: String { case early, late, refused }
+    var moveReply: MoveReply?
+    /// The device the made-up sound and microphone are with: the newest.
+    private var soundClient: MockClient?
     /// Set: every client is turned away, with this notice when not empty.
     var refusal: String?
     /// The front window's buttons are covered, as macOS 27 covers them.
@@ -104,27 +179,14 @@ final class MockHost {
     /// Connected and not yet heard from; one of them becomes the session.
     private var candidates: [FerryConnection] = []
     private var windows: [MockWindow]
-    /// The usable part of the stage, below a made-up menu bar.
-    private var stage: CGRect?
     private let scale = 2.0
-    private var encoder: Encoder?
-    private var encoderSize = (0, 0)
-    private var seq: UInt32 = 0
-    private var wantKeyframe = true
-    private var dirty = false
-    /// A menu opened by a right click: a floating window of its own.
-    private var menu: (frame: CGRect, owner: UInt32)?
-    private var dialog: CGRect?
     private var started = Date()
     private let name: String
     private let sound: MockSound
     /// Set by --demo: what the windows look like.
     private let demo: DemoWindows?
 
-    init(port: UInt16, name: String, advertise: Bool, sound: MockSound, demo: DemoWindows? = nil) throws {
-        // Another port is another mock, with its own identity and pairings.
-        let folder = port == Ferry.defaultPort ? "ferry-mock" : "ferry-mock-\(port)"
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(folder)
+    init(port: UInt16, name: String, advertise: Bool, sound: MockSound, demo: DemoWindows? = nil, state directory: URL) throws {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         self.name = name
         self.sound = sound
@@ -178,162 +240,253 @@ final class MockHost {
     }
 
     /// Those it has paired with, and the Scripts/deploy.sh secret when this
-    /// Mac has one: a Mac client built here then connects without pairing,
+    /// Mac has one and this is a development build: a Mac client built here
+    /// then connects without pairing,
     /// which would leave a mock host among the user's paired Macs.
     private func keys() -> [FerrySecurity.PreSharedKey] {
         let paired = store.all().map { FerrySecurity.PreSharedKey(identity: $0.id, secret: $0.key) }
-        return paired + ((try? FerrySecurity.loadSecret()).map { [.legacy($0)] } ?? [])
+        guard !pairingOnly else { return paired }
+        return paired + (FerrySecurity.developmentKey().map { [$0] } ?? [])
     }
+    /// --pairing-only: the secret is not taken, so every new device pairs,
+    /// as with a Mac that was never set up from here.
+    var pairingOnly = false
 
     private func accept(_ nw: NWConnection) {
         let connection = FerryConnection(nw, queue: queue)
         candidates.append(connection)
+        // Set once its hello is taken.
+        var client: MockClient?
         connection.onFrame = { [weak self, weak connection] kind, data in
             guard let self, let connection else { return }
-            if kind == .audio, self.connection === connection, let (header, samples) = AudioFrameHeader.decode(data) {
+            if kind == .audio, let client, self.clients.contains(client), let (header, samples) = AudioFrameHeader.decode(data) {
+                // One microphone: only the device with the keyboard is heard.
+                guard self.arbiter.keyboardHolder.map({ $0 === client }) ?? (self.soundClient === client) else { return }
                 return self.sound.received(header, samples)
+            }
+            if kind == .file, let client, self.clients.contains(client), let (header, bytes) = FileChunkHeader.decode(data) {
+                return self.receiveFile(header, bytes, from: client)
             }
             guard kind == .control else { return }
             do {
                 let message = try JSONDecoder().decode(ClientMessage.self, from: data)
-                if case .hello = message {
-                    // The newest connection is the session.
-                    if self.connection !== connection, let old = self.connection {
-                        old.send(HostMessage.goodbye(.replaced))
-                        old.cancelAfterSending()
-                    }
-                    self.connection = connection
-                    self.candidates.removeAll { $0 === connection }
-                    self.reset()
+                if case .hello(let hello) = message {
+                    guard client == nil else { return print("mock: a second hello on one connection, ignored") }
+                    client = self.admit(connection, hello)
+                    return
                 }
-                guard self.connection === connection else { return }
-                self.handle(message)
+                guard let client, self.clients.contains(client) else { return }
+                self.handle(message, from: client)
             } catch {
                 print("mock: undecodable message: \(error)")
             }
         }
         connection.onClosed = { [weak self, weak connection] _ in
             self?.candidates.removeAll { $0 === connection }
-            guard let self, self.connection === connection else { return }
-            print("mock: client gone")
-            self.connection = nil
-            self.sound.clientGone()
-            self.reset()
+            defer { client = nil }
+            guard let self, let gone = client, self.clients.contains(gone) else { return }
+            print("mock: client gone (\(gone.name))")
+            self.leave(gone)
         }
         connection.start()
     }
 
-    private func reset() {
-        for index in windows.indices { windows[index].frame = nil }
-        stage = nil
-        menu = nil
-        dialog = nil
-        encoder = nil
-        wantKeyframe = true
+    /// A hello: whether, and as which device, the connection is served.
+    private func admit(_ connection: FerryConnection, _ hello: Hello) -> MockClient? {
+        candidates.removeAll { $0 === connection }
+        print("mock: hello from \(hello.clientName), version \(hello.version)\(hello.multiDevice == true ? ", knows several devices" : "")")
+        if let refusal {
+            // As the host does when it will not have a client.
+            print("mock: refusing\(refusal.isEmpty ? " without a word" : ": \(refusal)")")
+            if refusal.isEmpty {
+                connection.cancel()
+            } else {
+                connection.send(HostMessage.notice(refusal))
+                connection.cancelAfterSending()
+            }
+            return nil
+        }
+        // The proof only tells which device it is; the handshake already let it in.
+        let proved = DeviceProof.key(proving: hello.proof, on: connection.nw, among: keys())
+        guard let key = DeviceKey.of(hello, proved: proved) else {
+            print("mock: \(hello.clientName) proved itself with a key this Mac does not have; hanging up")
+            connection.cancel()
+            return nil
+        }
+        let client = MockClient(connection, hello: hello, multiDevice: !single && hello.multiDevice == true)
+        if single {
+            for old in clients.members {
+                print("mock: \(old.name) replaced by \(hello.clientName) (one device at a time)")
+                old.send(.goodbye(.replaced))
+                old.connection.cancelAfterSending()
+                leave(old)
+            }
+        } else {
+            switch clients.admission(for: key) {
+            case .join:
+                break
+            case .replace(let old):
+                print("mock: \(hello.clientName) again (\(key)): its older connection goes")
+                old.send(.goodbye(.replaced))
+                old.connection.cancelAfterSending()
+                leave(old)
+            case .full:
+                print("mock: \(hello.clientName) turned away: \(Ferry.maxDevices) devices already")
+                connection.send(HostMessage.notice(DeviceNotice.full(chinese: hello.language == "zh")))
+                connection.cancelAfterSending()
+                return nil
+            }
+        }
+        clients.add(client, as: key)
+        print("mock: serving \(clients.members.map(\.name).joined(separator: ", "))")
+        welcome(client, hello)
+        return client
     }
 
-    private func send(_ message: HostMessage) {
-        connection?.send(message)
+    /// A device gone: what it had goes home, as the host sends windows back.
+    private func leave(_ client: MockClient) {
+        clients.remove(client)
+        arbiter.forget(client)
+        for index in windows.indices where windows[index].holder == client.number {
+            windows[index].frame = nil
+            windows[index].holder = nil
+        }
+        client.encoder = nil
+        if soundClient === client {
+            soundClient = nil
+            sound.clientGone()
+        }
+    }
+
+    private func client(_ number: Int?) -> MockClient? {
+        number.flatMap { number in clients.members.first { $0.number == number } }
+    }
+
+    /// The front window on a device's stage.
+    private func front(of client: MockClient) -> Int? {
+        windows.firstIndex { $0.holder == client.number && $0.frame != nil }
+    }
+
+    /// Another device takes a window from `other`: gone from its stage, and
+    /// it is told, in the way it understands.
+    private func take(_ index: Int, from other: MockClient, by client: MockClient) {
+        let window = windows[index]
+        print("mock: \(client.name) takes \(window.id) from \(other.name)")
+        if other.multiDevice {
+            other.send(.windowTaken(WindowTaken(windowID: window.id, by: client.name, title: window.title)))
+        } else {
+            other.send(.notice(DeviceNotice.taken(title: window.title, by: client.name, chinese: other.chinese)))
+        }
+        if other.menu?.owner == window.id { other.menu = nil }
+        windows[index].frame = nil
+        windows[index].holder = nil
+        other.wantKeyframe = true
+        other.dirty = true
+    }
+
+    /// Input from a device, as the host takes it: nil when left out.
+    private func admitted(_ input: InputArbiter<MockClient>.Input, from client: MockClient, _ what: @autoclosure () -> String) -> Bool {
+        guard case .accepted = arbiter.admit(input, from: client, now: uptime()) else {
+            print("mock: \(what()) from \(client.name) left out: another device holds a button or key")
+            return false
+        }
+        return true
     }
 
     private func index(of id: UInt32) -> Int? { windows.firstIndex { $0.id == id } }
 
-    /// The window a stage point is in, front one first.
-    private func window(at point: CGPoint) -> Int? {
-        windows.firstIndex { $0.frame?.contains(point) == true }
+    /// The window a point of a device's stage is in, front one first.
+    private func window(at point: CGPoint, of client: MockClient) -> Int? {
+        windows.firstIndex { $0.holder == client.number && $0.frame?.contains(point) == true }
+    }
+
+    /// A device taken on: what the host says first.
+    private func welcome(_ client: MockClient, _ hello: Hello) {
+        client.send(.welcome(Welcome(version: Ferry.protocolVersion, hostName: name, screenRecording: true,
+                                     accessibility: true, tailscaleAddress: nil, appIcons: true, desktop: true, handOver: true, apps: true,
+                                     videoLimits: true, files: true, multiDevice: single ? nil : true)))
+        if let video = hello.video { print("mock: video limits \(video)") }
+        soundClient = client
+        sound.hello(client.connection, version: hello.version)
+        if hello.handOver == true {
+            for planned in handOvers {
+                queue.asyncAfter(deadline: .now() + planned.after) {
+                    guard self.clients.contains(client), let window = self.windows.first(where: { $0.id == planned.id }) else { return }
+                    let size = (window.frame ?? window.home).size
+                    let displays = hello.displays ?? []
+                    let display = planned.display == "first" ? displays.first : planned.display == "last" ? displays.last : nil
+                    print("mock: handing over \(planned.id) at the \(planned.edge.rawValue) edge, \(planned.along) along, display \(display ?? "none") of \(displays)")
+                    client.send(.handOver(HandOver(windowID: planned.id, edge: planned.edge, along: planned.along,
+                                                   grabX: display == nil ? 150 : size.width / 2,
+                                                   grabY: display == nil ? 12 : size.height / 2,
+                                                   width: size.width, height: size.height, display: display)))
+                }
+            }
+        } else if !handOvers.isEmpty {
+            print("mock: this client does not take hand-overs")
+        }
     }
 
     // MARK: Messages
 
-    private func handle(_ message: ClientMessage) {
+    private func handle(_ message: ClientMessage, from client: MockClient) {
         switch message {
-        case .hello(let hello):
-            print("mock: hello from \(hello.clientName), version \(hello.version)")
-            if let refusal {
-                // As the host does when it will not have a client.
-                print("mock: refusing\(refusal.isEmpty ? " without a word" : ": \(refusal)")")
-                if refusal.isEmpty {
-                    connection?.cancel()
-                } else {
-                    send(.notice(refusal))
-                    connection?.cancelAfterSending()
-                }
-                return
-            }
-            send(.welcome(Welcome(version: Ferry.protocolVersion, hostName: name, screenRecording: true,
-                                  accessibility: true, tailscaleAddress: nil, appIcons: true, desktop: true, handOver: true, apps: true,
-                                  videoLimits: true)))
-            if let video = hello.video { print("mock: video limits \(video)") }
-            if let connection { sound.hello(connection, version: hello.version) }
-            if hello.handOver == true {
-                for planned in handOvers {
-                    queue.asyncAfter(deadline: .now() + planned.after) {
-                        guard let window = self.windows.first(where: { $0.id == planned.id }) else { return }
-                        let size = (window.frame ?? window.home).size
-                        let displays = hello.displays ?? []
-                        let display = planned.display == "first" ? displays.first : planned.display == "last" ? displays.last : nil
-                        print("mock: handing over \(planned.id) at the \(planned.edge.rawValue) edge, \(planned.along) along, display \(display ?? "none") of \(displays)")
-                        self.send(.handOver(HandOver(windowID: planned.id, edge: planned.edge, along: planned.along,
-                                                     grabX: display == nil ? 150 : size.width / 2,
-                                                     grabY: display == nil ? 12 : size.height / 2,
-                                                     width: size.width, height: size.height, display: display)))
-                    }
-                }
-            } else if !handOvers.isEmpty {
-                print("mock: this client does not take hand-overs")
-            }
+        case .hello:
+            break // Taken by `admit`.
         case .listWindows:
-            let list = windows.map {
-                WindowInfo(id: $0.id, pid: $0.pid, app: $0.app, bundleID: $0.bundleID ?? "mock.\($0.app.lowercased())", title: $0.title,
-                           width: ($0.frame ?? $0.home).width, height: ($0.frame ?? $0.home).height,
-                           onStage: $0.frame != nil, minimized: false)
+            let list = windows.map { window in
+                let elsewhere = window.holder == client.number ? nil : self.client(window.holder)?.name
+                return WindowInfo(id: window.id, pid: window.pid, app: window.app, bundleID: window.bundleID ?? "mock.\(window.app.lowercased())",
+                                  title: window.title, width: (window.frame ?? window.home).width, height: (window.frame ?? window.home).height,
+                                  onStage: window.holder == client.number && window.frame != nil, minimized: false,
+                                  elsewhere: client.multiDevice ? elsewhere : nil)
             }
             var seen = Set<Int32>()
             let icons = windows.filter { seen.insert($0.pid).inserted }.compactMap { window in
                 icon(of: window, side: 64).map { AppIcon(pid: window.pid, png: $0) }
             }
-            send(.windowList(windows: list, icons: icons))
+            client.send(.windowList(windows: list, icons: icons))
         case .watchDesktop:
             print("mock: watch desktop")
-            desktopWatched = true
-            sendDesktop()
+            client.desktopWatched = true
+            sendDesktop(client)
         case .requestAppIcon(let pid, let side):
             if let window = windows.first(where: { $0.pid == pid }), let png = icon(of: window, side: Double(side)) {
-                send(.appIcon(AppIcon(pid: pid, png: png)))
+                client.send(.appIcon(AppIcon(pid: pid, png: png)))
             }
         case .listApps:
-            send(.appList(Self.launchable.map { LaunchableApp(path: Self.path(of: $0), name: $0, bundleID: "mock.\($0.lowercased())") }))
+            client.send(.appList(Self.launchable.map { LaunchableApp(path: Self.path(of: $0), name: shownName($0), bundleID: "mock.\($0.lowercased())") }))
         case .requestLaunchIcons(let paths, let side):
             for path in paths {
                 guard let name = Self.launchable.first(where: { Self.path(of: $0) == path }),
                       let png = launchIcon(name, path: path, side: Double(side)) else { continue }
-                send(.launchIcon(LaunchIcon(path: path, png: png)))
+                client.send(.launchIcon(LaunchIcon(path: path, png: png)))
             }
         case .openApp(let path):
             print("mock: open \(path)")
             guard let name = Self.launchable.first(where: { Self.path(of: $0) == path }) else {
-                return send(.appOpened(AppOpened(path: path, windowID: nil, failure: "The file doesn’t exist.")))
+                return client.send(.appOpened(AppOpened(path: path, windowID: nil, failure: "The file doesn’t exist.")))
             }
             // A real app takes a moment to start and show its window.
             queue.asyncAfter(deadline: .now() + 0.8) {
                 switch name {
                 case "Music":
                     // Starts, and shows no window.
-                    self.send(.appOpened(AppOpened(path: path, windowID: nil)))
+                    client.send(.appOpened(AppOpened(path: path, windowID: nil)))
                 case "Weather":
-                    self.send(.appOpened(AppOpened(path: path, windowID: nil,
+                    client.send(.appOpened(AppOpened(path: path, windowID: nil,
                                                    failure: "The application “Weather” could not be launched because it is damaged.")))
                 default:
                     // Running: its front window. Not running: a new one.
-                    if let window = self.windows.first(where: { $0.app == name }) {
-                        return self.send(.appOpened(AppOpened(path: path, windowID: window.id)))
+                    if let window = self.windows.first(where: { $0.app == self.shownName(name) }) {
+                        return client.send(.appOpened(AppOpened(path: path, windowID: window.id)))
                     }
                     let id = (self.windows.map(\.id).max() ?? 100) + 1
                     self.windows.append(MockWindow(
-                        id: id, pid: Int32(id), app: name, title: name, minSize: CGSize(width: 300, height: 200),
+                        id: id, pid: Int32(id), app: self.shownName(name), title: self.shownName(name), minSize: CGSize(width: 300, height: 200),
                         maxSize: CGSize(width: 4000, height: 4000), color: Self.colour(of: name),
                         home: CGRect(x: 120, y: 120, width: 640, height: 440)))
-                    self.send(.appOpened(AppOpened(path: path, windowID: id)))
+                    client.send(.appOpened(AppOpened(path: path, windowID: id)))
                 }
             }
         case .requestPreviews(let maxSide):
@@ -345,110 +498,139 @@ final class MockHost {
                     NSGraphicsContext.current?.cgContext.scaleBy(x: factor, y: factor)
                     self.draw(window, in: CGRect(origin: .zero, size: size))
                 })?.representation(using: .jpeg, properties: [.compressionFactor: 0.6]) else { continue }
-                send(.preview(WindowPreview(windowID: window.id, jpeg: jpeg, width: Int(pixels.width), height: Int(pixels.height))))
+                client.send(.preview(WindowPreview(windowID: window.id, jpeg: jpeg, width: Int(pixels.width), height: Int(pixels.height))))
             }
         case .pull(let id, _, let screen, let frame):
             print("mock: pull \(id) screen \(Int(screen.visibleWidth))x\(Int(screen.visibleHeight)) @\(screen.scale)x frame \(frame.map { "\(Int($0.x)),\(Int($0.y)) \(Int($0.width))x\(Int($0.height))" } ?? "none")")
             guard index(of: id) != nil else {
-                return send(.pulled(windowID: id, ok: false, message: "That window no longer exists."))
+                return client.send(.pulled(windowID: id, ok: false, message: "That window no longer exists."))
             }
             // A real host takes about two seconds over its first stage.
             // A demo window takes a little longer, to be seen arriving.
-            let delay = stage == nil ? 1.2 : demo == nil ? 0.15 : 0.6
+            let delay = client.stage == nil ? 1.2 : demo == nil ? 0.15 : 0.6
             queue.asyncAfter(deadline: .now() + delay) {
-                if self.stage == nil {
+                guard self.clients.contains(client) else { return }
+                if client.stage == nil {
                     let visible = CGRect(x: 0, y: 37, width: screen.visibleWidth, height: screen.visibleHeight)
-                    self.stage = visible
-                    self.send(.stage(StageInfo(width: visible.width, height: visible.maxY, visible: StageRect(visible), scale: self.scale)))
-                    self.sendDesktop()
+                    client.stage = visible
+                    client.send(.stage(StageInfo(width: visible.width, height: visible.maxY, visible: StageRect(visible), scale: self.scale)))
+                    self.sendDesktop(client)
                 }
                 // Looked up again: a window fetched meanwhile went to the front.
                 guard let index = self.index(of: id) else { return }
-                self.windows[index].frame = self.placed(index, frame?.cgRect ?? CGRect(origin: self.demo == nil ? CGPoint(x: 100, y: 100) : self.windows[index].home.origin,
+                let refusal = HostMessage.pulled(windowID: id, ok: false, message: "The window refused to move to the stage.")
+                if self.moveReply == .refused {
+                    client.send(refusal)
+                    return
+                }
+                // On another device: the later one has it (as the host does).
+                if let other = self.client(self.windows[index].holder), other !== client {
+                    self.take(index, from: other, by: client)
+                }
+                self.windows[index].holder = client.number
+                self.windows[index].frame = self.placed(index, on: client, frame?.cgRect ?? CGRect(origin: self.demo == nil ? CGPoint(x: 100, y: 100) : self.windows[index].home.origin,
                                                                        size: self.windows[index].home.size))
                 // Fetched last is in front.
                 let window = self.windows.remove(at: index)
                 self.windows.insert(window, at: 0)
-                self.send(.pulled(windowID: id, ok: true, message: nil))
+                switch self.moveReply {
+                case .early: client.send(refusal)
+                case .late: self.queue.asyncAfter(deadline: .now() + 0.45) { client.send(refusal) }
+                default: client.send(.pulled(windowID: id, ok: true, message: nil))
+                }
                 // Demo windows keep the client's rounded corners.
                 if self.demo == nil {
-                    self.send(.shape(WindowShape(windowID: id, side: 0, scale: self.scale, alpha: Data())))
+                    client.send(.shape(WindowShape(windowID: id, side: 0, scale: self.scale, alpha: Data())))
                 }
-                self.wantKeyframe = true
-                self.dirty = true
+                client.wantKeyframe = true
+                client.dirty = true
             }
         case .place(let id, let frame):
-            guard let index = index(of: id), windows[index].frame != nil else {
-                return send(.placed(windowID: id, frame: nil))
+            guard let index = index(of: id), windows[index].holder == client.number, windows[index].frame != nil else {
+                return client.send(.placed(windowID: id, frame: nil))
             }
             // An app takes a moment to lay itself out again.
             queue.asyncAfter(deadline: .now() + 0.08) {
-                guard let index = self.index(of: id) else { return }
-                let taken = self.placed(index, frame.cgRect)
+                guard let index = self.index(of: id), self.windows[index].holder == client.number else { return }
+                let taken = self.placed(index, on: client, frame.cgRect)
                 self.windows[index].frame = taken
                 print("mock: place \(id) asked \(Int(frame.width))x\(Int(frame.height)) at \(Int(frame.x)),\(Int(frame.y)) → \(Int(taken.width))x\(Int(taken.height)) at \(Int(taken.minX)),\(Int(taken.minY))")
-                self.send(.placed(windowID: id, frame: StageRect(taken)))
-                self.dirty = true
+                client.send(.placed(windowID: id, frame: StageRect(taken)))
+                client.dirty = true
             }
         case .release(let id):
             print("mock: release \(id)")
-            if let index = index(of: id) {
+            if let index = index(of: id), windows[index].holder == client.number {
                 windows[index].frame = nil
-                if menu?.owner == id { menu = nil }
+                windows[index].holder = nil
+                if client.menu?.owner == id { client.menu = nil }
             }
-            dirty = true
+            client.dirty = true
         case .focus(let id):
             print("mock: focus \(id)")
             // In front of the others, as on a real host.
-            if let index = index(of: id), windows[index].frame != nil {
+            if let index = index(of: id), windows[index].holder == client.number, windows[index].frame != nil {
                 let window = windows.remove(at: index)
                 windows.insert(window, at: 0)
-                dirty = true
+                client.dirty = true
             }
         case .tap(let tap):
+            guard admitted(.action, from: client, "tap") else { return }
             print(String(format: "mock: tap button %d count %d at %.1f,%.1f reach %.1f flags %llx", tap.button, tap.clickCount, tap.x, tap.y, tap.reach, tap.flags))
-            click(CGPoint(x: tap.x, y: tap.y), button: tap.button, count: tap.clickCount)
+            click(CGPoint(x: tap.x, y: tap.y), on: client, button: tap.button, count: tap.clickCount)
         case .mouse(let event):
+            let input: InputArbiter<MockClient>.Input
+            switch event.kind {
+            case .move: input = .move
+            case .down: input = .press(button: event.button)
+            case .drag: input = .drag(button: event.button)
+            case .up: input = .release(button: event.button)
+            }
+            guard admitted(input, from: client, "mouse \(event.kind.rawValue)") else { return }
             if event.kind != .move || true {
                 print(String(format: "mock: mouse %@ button %d at %.1f,%.1f flags %llx", event.kind.rawValue, event.button, event.x, event.y, event.flags))
             }
             let point = CGPoint(x: event.x, y: event.y)
-            if event.kind == .down { click(point, button: event.button, count: event.clickCount, label: "↓") }
-            if event.kind == .drag, let index = window(at: point), let frame = windows[index].frame {
+            if event.kind == .down { click(point, on: client, button: event.button, count: event.clickCount, label: "↓") }
+            if event.kind == .drag, let index = window(at: point, of: client), let frame = windows[index].frame {
                 windows[index].marks.append((CGPoint(x: point.x - frame.minX, y: point.y - frame.minY), "·"))
-                dirty = true
+                client.dirty = true
             }
-            if event.kind == .up, let index = window(at: point), let frame = windows[index].frame {
+            if event.kind == .up, let index = window(at: point, of: client), let frame = windows[index].frame {
                 windows[index].marks.append((CGPoint(x: point.x - frame.minX, y: point.y - frame.minY), "↑"))
-                dirty = true
+                client.dirty = true
             }
         case .scroll(let scroll):
+            guard admitted(.action, from: client, "scroll") else { return }
             print(String(format: "mock: scroll %@ %.1f,%.1f at %.1f,%.1f", scroll.phase.rawValue, scroll.dx, scroll.dy, scroll.x, scroll.y))
-            if let index = window(at: CGPoint(x: scroll.x, y: scroll.y)) {
+            if let index = window(at: CGPoint(x: scroll.x, y: scroll.y), of: client) {
                 windows[index].scroll.x += scroll.dx
                 windows[index].scroll.y += scroll.dy
-                dirty = true
+                client.dirty = true
             }
         case .magnify(let pinch):
+            guard admitted(.action, from: client, "magnify") else { return }
             print(String(format: "mock: magnify %@ %.3f at %.1f,%.1f", pinch.phase.rawValue, pinch.magnification, pinch.x, pinch.y))
-            if let index = window(at: CGPoint(x: pinch.x, y: pinch.y)) {
+            if let index = window(at: CGPoint(x: pinch.x, y: pinch.y), of: client) {
                 windows[index].magnification *= 1 + pinch.magnification
-                dirty = true
+                client.dirty = true
             }
         case .text(let text):
+            guard admitted(.action, from: client, "text") else { return }
             print("mock: text \(text.debugDescription)")
-            if !windows.isEmpty, windows[0].frame != nil {
-                windows[0].typed += text
-                dirty = true
+            if let front = front(of: client) {
+                windows[front].typed += text
+                client.dirty = true
             }
         case .key(let key):
+            guard admitted(key.down ? .keyDown(key.keyCode) : .keyUp(key.keyCode), from: client, "key \(key.keyCode)") else { return }
             print(String(format: "mock: key %d %@ flags %llx%@", key.keyCode, key.down ? "down" : "up", key.flags, key.isRepeat ? " repeat" : ""))
-            guard key.down, !windows.isEmpty, windows[0].frame != nil else { return }
-            if key.keyCode == MacKey.delete, !windows[0].typed.isEmpty { windows[0].typed.removeLast() }
-            if key.keyCode == MacKey.returnKey { windows[0].typed += "\n" }
-            dirty = true
+            guard key.down, let front = front(of: client) else { return }
+            if key.keyCode == MacKey.delete, !windows[front].typed.isEmpty { windows[front].typed.removeLast() }
+            if key.keyCode == MacKey.returnKey { windows[front].typed += "\n" }
+            client.dirty = true
         case .requestMenus:
-            guard let front = windows.first(where: { $0.frame != nil }) else { return }
+            guard let front = front(of: client).map({ windows[$0] }) else { return }
             func item(_ title: String, key: String? = nil, enabled: Bool = true, mark: String? = nil) -> MenuEntry {
                 MenuEntry(title: title, enabled: enabled, mark: mark, key: key, modifiers: key == nil ? 0 : 1 << 20,
                           separator: false, children: nil)
@@ -458,11 +640,11 @@ final class MockHost {
                 MenuEntry(title: title, enabled: true, mark: nil, key: nil, modifiers: 0, separator: false, children: items)
             }
             if let app = demo?.apps.first(where: { $0.pid == front.pid }) {
-                return send(.menus(MenuBar(pid: front.pid, app: front.app, menus: app.menus.enumerated().map { index, entry in
+                return client.send(.menus(MenuBar(pid: front.pid, app: front.app, menus: app.menus.enumerated().map { index, entry in
                     menu(entry.title, entry.items.map { item($0, key: index == 0 && $0 == entry.items.last ? "q" : nil) })
                 })))
             }
-            send(.menus(MenuBar(pid: front.pid, app: front.app, menus: [
+            client.send(.menus(MenuBar(pid: front.pid, app: front.app, menus: [
                 menu(front.app, [item("About \(front.app)"), separator, item("Settings…", key: ","), separator, item("Quit \(front.app)", key: "q")]),
                 menu("Edit", [item("Undo", key: "z"), separator, item("Cut", key: "x"), item("Copy", key: "c"), item("Paste", key: "v"),
                               item("Select All", key: "a"), separator, menu("Find", [item("Find…", key: "f"), item("Find Next", key: "g")])]),
@@ -470,29 +652,30 @@ final class MockHost {
                 menu("Test", [item("Open Dialog"), item("Clear")]),
             ])))
         case .chooseMenu(_, let path, let titles):
+            guard admitted(.action, from: client, "menu") else { return }
             print("mock: menu \(titles.joined(separator: " › ")) \(path)")
-            guard !windows.isEmpty, let frame = windows[0].frame else { return }
+            guard let front = front(of: client), let frame = windows[front].frame else { return }
             switch titles.last {
             case "Copy":
-                send(.clipboard(ClipboardContent(items: ["public.utf8-plain-text": Data(windows[0].typed.utf8)])))
+                client.send(.clipboard(ClipboardContent(items: ["public.utf8-plain-text": Data(windows[front].typed.utf8)])))
             case "Clear":
-                windows[0].typed = ""
-                windows[0].marks = []
-                windows[0].scroll = .zero
+                windows[front].typed = ""
+                windows[front].marks = []
+                windows[front].scroll = .zero
             case "Open Dialog":
                 // Where a system would put it: the middle of the display,
                 // and then, as the real host does, over the fetched window.
                 let size = CGSize(width: min(420, frame.width - 20), height: 180)
-                dialog = CGRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2, width: size.width, height: size.height)
+                client.dialog = CGRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2, width: size.width, height: size.height)
             default:
-                windows[0].marks.append((CGPoint(x: 20, y: 60), "menu: \(titles.last ?? "")"))
+                windows[front].marks.append((CGPoint(x: 20, y: 60), "menu: \(titles.last ?? "")"))
             }
-            dirty = true
+            client.dirty = true
         case .requestKeyframe:
-            wantKeyframe = true
-            dirty = true
+            client.wantKeyframe = true
+            client.dirty = true
         case .ping(let id, let clientTime):
-            send(.pong(id: id, clientTime: clientTime, hostTime: uptime()))
+            client.send(.pong(id: id, clientTime: clientTime, hostTime: uptime()))
         case .crossing(let crossing):
             // How far the host clock is from when it arrived tells whether
             // the client converted its time.
@@ -504,18 +687,51 @@ final class MockHost {
         case .videoLimits(let limits):
             print("mock: video limits \(limits)")
         case .audio(let enabled):
-            print("mock: sound \(enabled ? "on" : "off")")
-            sound.remoteSoundWanted = enabled
+            print("mock: sound \(enabled ? "on" : "off") for \(client.name)")
+            if soundClient === client { sound.remoteSoundWanted = enabled }
+        case .dropFiles(let drop):
+            let names = drop.files.map { "\($0.name) (\($0.size))" }.joined(separator: ", ")
+            print("mock: drop \(drop.id) at \(Int(drop.x)),\(Int(drop.y)): \(names)")
+            client.drops[drop.id] = (drop, Array(repeating: 0, count: drop.files.count))
+            finishDropIfComplete(drop.id, of: client)
         case .videoDelay, .raw:
             break
         }
     }
 
+    // MARK: Dropped files
+
+    /// Counts the bytes in: the mock keeps no files, but says what a host
+    /// would, taken when the spot is on a window.
+    private func receiveFile(_ header: FileChunkHeader, _ bytes: Data, from client: MockClient) {
+        guard var entry = client.drops[header.drop], Int(header.file) < entry.received.count else {
+            return print("mock: bytes for an unknown drop \(header.drop)")
+        }
+        let index = Int(header.file)
+        guard Int(header.offset) == entry.received[index],
+              entry.received[index] + bytes.count <= entry.drop.files[index].size else {
+            print("mock: drop \(header.drop) file \(index): bytes at \(header.offset), expected \(entry.received[index])")
+            client.drops[header.drop] = nil
+            return client.send(.filesDropped(FileDropResult(id: header.drop, saved: false, taken: false)))
+        }
+        entry.received[index] += bytes.count
+        client.drops[header.drop] = entry
+        finishDropIfComplete(header.drop, of: client)
+    }
+
+    private func finishDropIfComplete(_ id: UInt32, of client: MockClient) {
+        guard let entry = client.drops[id], entry.received == entry.drop.files.map(\.size) else { return }
+        client.drops[id] = nil
+        let taken = window(at: CGPoint(x: entry.drop.x, y: entry.drop.y), of: client) != nil
+        print("mock: drop \(id): all \(entry.drop.totalSize) bytes in, \(taken ? "taken" : "not on a window")")
+        client.send(.filesDropped(FileDropResult(id: id, saved: true, taken: taken)))
+    }
+
     /// Where a window ends up when asked into `frame`, as on the host: its
     /// app's limits decide the size, the corner asked for stays where it was
     /// asked, and a window that came out larger is moved back onto the stage.
-    private func placed(_ index: Int, _ frame: CGRect) -> CGRect {
-        guard let stage else { return frame }
+    private func placed(_ index: Int, on client: MockClient, _ frame: CGRect) -> CGRect {
+        guard let stage = client.stage else { return frame }
         let size = windows[index].fitted(CGSize(width: min(frame.width, stage.width), height: min(frame.height, stage.height)))
         var x = min(max(frame.minX, stage.minX), stage.maxX - min(frame.width, stage.width))
         var y = min(max(frame.minY, stage.minY), stage.maxY - min(frame.height, stage.height))
@@ -524,23 +740,23 @@ final class MockHost {
         return CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
     }
 
-    private func click(_ point: CGPoint, button: Int, count: Int, label: String? = nil) {
-        if let dialog, dialog.contains(point) {
-            self.dialog = nil
-            dirty = true
+    private func click(_ point: CGPoint, on client: MockClient, button: Int, count: Int, label: String? = nil) {
+        if let dialog = client.dialog, dialog.contains(point) {
+            client.dialog = nil
+            client.dirty = true
             return
         }
-        if let open = menu {
+        if let open = client.menu {
             // A click anywhere closes a menu; inside it, it chooses.
-            menu = nil
+            client.menu = nil
             if open.frame.contains(point), let index = index(of: open.owner) {
                 let row = Int((point.y - open.frame.minY - 6) / 24)
                 windows[index].marks.append((CGPoint(x: 20, y: 80), "context item \(row + 1)"))
             }
-            dirty = true
+            client.dirty = true
             return
         }
-        guard let index = window(at: point), let frame = windows[index].frame, let stage else { return }
+        guard let index = window(at: point, of: client), let frame = windows[index].frame, let stage = client.stage else { return }
         let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
         if button == 1 {
             // A context menu opens down and to the right of the pointer, and
@@ -548,12 +764,12 @@ final class MockHost {
             let size = CGSize(width: 220, height: 6 + 24 * 9 + 6)
             let x = point.x + size.width <= stage.maxX ? point.x : point.x - size.width
             let y = point.y + size.height <= stage.maxY ? point.y : max(stage.minY, point.y - size.height)
-            menu = (CGRect(x: x, y: y, width: size.width, height: size.height), windows[index].id)
+            client.menu = (CGRect(x: x, y: y, width: size.width, height: size.height), windows[index].id)
         } else {
             windows[index].marks.append((local, label ?? (count > 1 ? "×\(count)" : "●")))
             if windows[index].marks.count > 60 { windows[index].marks.removeFirst() }
         }
-        dirty = true
+        client.dirty = true
     }
 
     // MARK: Drawing
@@ -650,12 +866,11 @@ final class MockHost {
 
     /// A made-up desktop: a screen of 1194 by 834 points, and the stage,
     /// once there is one, past its bottom right corner as a real host puts it.
-    private var desktopWatched = false
-    private func sendDesktop() {
-        guard desktopWatched else { return }
+    private func sendDesktop(_ client: MockClient) {
+        guard client.desktopWatched else { return }
         let own = CGRect(x: 0, y: 0, width: 1194, height: 834)
-        let box = stage.map { own.union(CGRect(x: own.maxX, y: own.maxY, width: $0.width, height: $0.maxY)) } ?? own
-        send(.desktop(HostDesktop(box: StageRect(box), own: StageRect(own))))
+        let box = client.stage.map { own.union(CGRect(x: own.maxX, y: own.maxY, width: $0.width, height: $0.maxY)) } ?? own
+        client.send(.desktop(HostDesktop(box: StageRect(box), own: StageRect(own))))
     }
 
     /// A made-up icon for a window's app: its colour, its first letter; with
@@ -677,9 +892,22 @@ final class MockHost {
     private static let launchable = ["Calculator", "Calendar", "Finder", "Mail", "Maps", "Music", "Notes", "Photos", "Preview",
                                      "Safari", "System Settings", "Terminal", "TextEdit", "Weather", "Xcode"]
 
+    /// An app's name as this Mac shows it: in Chinese with `--demo-language zh`.
+    private func shownName(_ name: String) -> String {
+        guard demo?.inChinese == true else { return name }
+        let chinese = ["Calculator": "计算器", "Calendar": "日历", "Finder": "访达", "Mail": "邮件", "Maps": "地图", "Music": "音乐",
+                       "Notes": "备忘录", "Photos": "照片", "Preview": "预览", "Safari": "Safari浏览器", "System Settings": "系统设置",
+                       "Terminal": "终端", "TextEdit": "文本编辑", "Weather": "天气"]
+        return chinese[name] ?? name
+    }
+
     private static func path(of name: String) -> String {
-        name == "Finder" ? "/System/Library/CoreServices/Finder.app"
-            : name == "Xcode" ? "/Applications/Xcode.app" : "/System/Applications/\(name).app"
+        switch name {
+        case "Finder": "/System/Library/CoreServices/Finder.app"
+        case "Xcode", "Safari": "/Applications/\(name).app"
+        case "Terminal": "/System/Applications/Utilities/Terminal.app"
+        default: "/System/Applications/\(name).app"
+        }
     }
 
     private static func colour(of name: String) -> NSColor {
@@ -691,9 +919,11 @@ final class MockHost {
     /// made up the same way; with --demo, the icon that app has on this Mac.
     private func launchIcon(_ name: String, path: String, side: Double) -> Data? {
         if demo != nil, FileManager.default.fileExists(atPath: path) {
-            return Self.png(size: CGSize(width: side, height: side)) { NSWorkspace.shared.icon(forFile: path).draw(in: $0) }
+            // Safari is a link into the system's own volume; a link's icon wears an arrow.
+            let real = (path as NSString).resolvingSymlinksInPath
+            return Self.png(size: CGSize(width: side, height: side)) { NSWorkspace.shared.icon(forFile: real).draw(in: $0) }
         }
-        if let window = windows.first(where: { $0.app == name }) { return icon(of: window, side: side) }
+        if let window = windows.first(where: { $0.app == shownName(name) }) { return icon(of: window, side: side) }
         let window = MockWindow(id: 0, pid: 0, app: name, title: name, minSize: .zero, maxSize: .zero, color: Self.colour(of: name))
         return icon(of: window, side: side)
     }
@@ -702,24 +932,29 @@ final class MockHost {
         bitmap(size: size, draw: draw)?.representation(using: .png, properties: [:])
     }
 
-    /// Sends the layout and a picture of the stage around the windows.
+    /// Sends each device the layout and a picture of its stage around the windows.
     private func render(force: Bool) {
-        guard let connection, stage != nil, force || dirty, connection.pendingBytes < 400_000 else { return }
-        dirty = false
+        for client in clients.members { render(client, force: force) }
+    }
+
+    private func render(_ client: MockClient, force: Bool) {
+        let connection = client.connection
+        guard client.stage != nil, force || client.dirty, connection.pendingBytes < 400_000 else { return }
+        if let due = client.firstPictureDue, uptime() < due { return }
+        client.dirty = false
         var layout: [StageWindow] = []
-        if let menu {
+        if let menu = client.menu {
             layout.append(StageWindow(id: 900, pid: 0, layer: 101, frame: StageRect(menu.frame), title: "", app: ""))
         }
-        if let dialog {
-            layout.append(StageWindow(id: 901, pid: windows.first?.pid ?? 0, layer: 0, frame: StageRect(dialog), title: "Dialog", app: ""))
+        if let dialog = client.dialog {
+            layout.append(StageWindow(id: 901, pid: front(of: client).map { windows[$0].pid } ?? 0, layer: 0, frame: StageRect(dialog), title: "Dialog", app: ""))
         }
         var covered = false
-        // Where the close button is drawn: the demo windows are real windows
-        // with a toolbar, whose buttons sit lower than a plain title bar's.
-        let closeButton = demo == nil ? StageRect(x: 12, y: 9, width: 12, height: 12)
-                                      : StageRect(x: 20, y: 21, width: 14, height: 14)
-        for window in windows {
+        for window in windows where window.holder == client.number {
             guard let frame = window.frame else { continue }
+            // Where the close button is drawn: a demo window's is where
+            // AppKit put it, lower under a toolbar than in a plain title bar.
+            let closeButton = demo?.closeButton(window.id).map { StageRect($0) } ?? StageRect(x: 12, y: 9, width: 12, height: 12)
             if shareCover, !covered {
                 covered = true
                 layout.append(StageWindow(id: 950, pid: window.pid, layer: 0,
@@ -730,26 +965,36 @@ final class MockHost {
                                       app: window.app, pulled: true, closeButton: closeButton))
         }
         TitleBarControls.mark(&layout)
-        seq &+= 1
-        send(.geometry(Geometry(frameSeq: seq, windows: layout, minimized: [])))
+        if firstFrameDelay > 0, client.firstPictureDue == nil, !layout.isEmpty {
+            client.firstPictureDue = uptime() + firstFrameDelay
+            client.send(.geometry(Geometry(frameSeq: client.seq &+ 1, windows: layout, minimized: [])))
+            print("mock: holding first picture for \(firstFrameDelay) s")
+            client.dirty = true
+            return
+        }
+        client.seq &+= 1
+        if client.firstPictureDue == nil || client.encoder != nil {
+            client.send(.geometry(Geometry(frameSeq: client.seq, windows: layout, minimized: [])))
+        }
         guard let box = layout.map(\.frame.cgRect).reduce(nil as CGRect?, { $0?.union($1) ?? $1 }) else { return }
         // Even pixels, as a real encoder's colour planes need.
         let x = Int((box.minX * scale).rounded(.down)) & ~1, y = Int((box.minY * scale).rounded(.down)) & ~1
         let width = (Int((box.maxX * scale).rounded(.up)) - x + 1) & ~1, height = (Int((box.maxY * scale).rounded(.up)) - y + 1) & ~1
         guard width >= 16, height >= 16, let buffer = picture(x: x, y: y, width: width, height: height, layout: layout) else { return }
-        if encoder == nil || encoderSize != (width, height) {
-            encoder?.finish()
-            encoder = Encoder(width: width, height: height, fps: 60, bitrate: 20_000_000)
-            encoderSize = (width, height)
-            wantKeyframe = true
+        if client.encoder == nil || client.encoderSize != (width, height) {
+            client.encoder?.finish()
+            client.encoder = Encoder(width: width, height: height, fps: 60, bitrate: 20_000_000)
+            client.encoderSize = (width, height)
+            client.wantKeyframe = true
         }
-        let number = seq
-        let keyframe = wantKeyframe
-        wantKeyframe = false
+        let number = client.seq
+        let keyframe = client.wantKeyframe
+        client.wantKeyframe = false
         let captured = UInt64(uptime() * 1e9)
-        encoder?.encode(buffer, forceKeyframe: keyframe) { [weak self] outcome in
+        client.encoder?.encode(buffer, forceKeyframe: keyframe) { [weak self, weak client] outcome in
             self?.queue.async {
-                guard let self, case .picture(let output) = outcome, let connection = self.connection else { return }
+                guard let self, let client, self.clients.contains(client), case .picture(let output) = outcome else { return }
+                let connection = client.connection
                 if let format = output.format { connection.send(.videoFormat, format.encoded()) }
                 let header = VideoFrameHeader(seq: number, keyframe: output.keyframe, captureTime: captured,
                                               encodeTime: UInt64(uptime() * 1e9), originX: UInt16(x), originY: UInt16(y))
@@ -819,29 +1064,44 @@ let arguments = CommandLine.arguments
 func option(_ name: String) -> String? {
     arguments.firstIndex(of: name).flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }
 }
-let port = option("--port").flatMap(UInt16.init) ?? Ferry.defaultPort
+let advertised = arguments.contains("--advertise")
+let explicitPort = option("--port").flatMap(UInt16.init)
+let port = explicitPort ?? (advertised ? Ferry.defaultPort : Ferry.localMockPort)
+// The default mock keeps its original identity when its listening port changes.
+let folder = explicitPort == nil || port == Ferry.defaultPort ? "ferry-mock" : "ferry-mock-\(port)"
+let stateDirectory = option("--state").map { URL(fileURLWithPath: $0) }
+    ?? FileManager.default.temporaryDirectory.appendingPathComponent(folder)
 let sound = MockSound(tone: option("--sound").flatMap(Double.init), device: option("--microphone"),
                       schedule: option("--recording").map(MockSound.spans) ?? [],
                       app: option("--recording-app") ?? "语音备忘录",
                       report: option("--mic-report").map { URL(fileURLWithPath: $0) })
+let windowSet = DemoSet(rawValue: option("--demo-set") ?? "everyday") ?? .everyday
 if let directory = option("--demo-pictures") {
     do {
-        try DemoWindows(dark: option("--appearance") == "dark").export(to: URL(fileURLWithPath: directory))
+        try DemoWindows(dark: option("--appearance") == "dark", language: option("--demo-language"), set: windowSet,
+                        font: option("--demo-font").flatMap(Double.init))
+            .export(to: URL(fileURLWithPath: directory))
         exit(0)
     } catch {
         print("mock: could not write the demo pictures: \(error)")
         exit(1)
     }
 }
-let demo = arguments.contains("--demo") ? DemoWindows(dark: option("--appearance") == "dark") : nil
+let demo = arguments.contains("--demo")
+    ? DemoWindows(dark: option("--appearance") == "dark", language: option("--demo-language"), set: windowSet,
+                  font: option("--demo-font").flatMap(Double.init)) : nil
 do {
     let host = try MockHost(port: port, name: option("--name") ?? (demo == nil ? "Ferry Mock" : "Mac mini"),
-                            advertise: arguments.contains("--advertise"), sound: sound, demo: demo)
+                            advertise: advertised, sound: sound, demo: demo, state: stateDirectory)
     // --refuse <text>: answer every hello with this notice and hang up; --hang-up: hang up without one.
     host.refusal = option("--refuse") ?? (arguments.contains("--hang-up") ? "" : nil)
     host.shareCover = arguments.contains("--share-cover")
     // --pair-delay <seconds>: how long the mock's user takes to allow pairing.
     host.pairDelay = option("--pair-delay").flatMap(Double.init) ?? 1
+    host.pairingOnly = arguments.contains("--pairing-only")
+    host.single = arguments.contains("--single")
+    host.firstFrameDelay = option("--first-frame-delay").flatMap(Double.init) ?? 0
+    host.moveReply = option("--move-reply").flatMap(MockHost.MoveReply.init(rawValue:))
     host.handOvers = (option("--hand-over") ?? "").split(separator: ",").compactMap { item in
         let parts = item.split(separator: ":").map(String.init)
         guard parts.count >= 4, let after = Double(parts[0]), let id = UInt32(parts[1]),

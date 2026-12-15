@@ -62,7 +62,9 @@ final class DockKeeper {
             var found: CGDirectDisplayID = 0
             var count: UInt32 = 0
             let middle = CGPoint(x: dock.bounds.midX, y: dock.bounds.midY)
-            if CGGetDisplaysWithPoint(middle, 1, &found, &count) == .success, count > 0 { display = found }
+            // Never another device's stage, should the Dock be there.
+            if CGGetDisplaysWithPoint(middle, 1, &found, &count) == .success, count > 0,
+               CGDisplayVendorNumber(found) != Stage.vendorID { display = found }
         }
         home = display
     }

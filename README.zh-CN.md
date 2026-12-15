@@ -31,7 +31,7 @@
 <td width="33%" valign="top"><img src=".github/assets/icons/home.svg" width="40" height="40" alt=""><br><b>融入这台 Mac</b><br>菜单显示在本机菜单栏，应用拥有独立程序坞图标，包括 ⌘Q、⌘W 和 ⌘M 在内的所有按键均发送给远程应用。</td>
 </tr>
 <tr>
-<td width="33%" valign="top"><img src=".github/assets/icons/clipboard.svg" width="40" height="40" alt=""><br><b>双向剪贴板</b><br>文本与图像可在两台 Mac 之间双向复制粘贴。</td>
+<td width="33%" valign="top"><img src=".github/assets/icons/clipboard.svg" width="40" height="40" alt=""><br><b>剪贴板与文件</b><br>在 Mac 之间复制粘贴文字和图像。把文件拖到远程窗口上，即可发往另一台 Mac。</td>
 <td width="33%" valign="top"><img src=".github/assets/icons/sound.svg" width="40" height="40" alt=""><br><b>声音与麦克风</b><br>带到这台 Mac 的应用在此播放声音，远程应用也可以使用这台 Mac 的麦克风。</td>
 <td width="33%" valign="top"><img src=".github/assets/icons/lock.svg" width="40" height="40" alt=""><br><b>一次配对，全程加密</b><br>确认六位配对码即可完成配对，通信经 TLS 加密，无需账号，也没有我们的服务器。</td>
 </tr>
@@ -44,7 +44,9 @@
 
 ## 工作原理
 
-当您带入第一个窗口时，Ferry Host 会在另一台 Mac 上创建一个与这台 Mac 屏幕可用区域大小一致的虚拟显示器，并将窗口移至其中。另一台 Mac 仅将窗口所在区域编码为 HEVC 视频，连同窗口轮廓、声音、菜单和指针形状一并传回；这台 Mac 仅回传输入操作以及远程应用录音时的麦克风音频。视频码率会随网络状况动态调节，网络较慢时画面会略微变柔和，而不会落后滞后。
+您最多可以同时连接 4 台 Mac，窗口和应用按 Mac 分组显示。运行 Ferry Host 0.5.0 的 Mac 也可以同时向最多 4 台设备共享窗口。另一台设备打开您正在使用的窗口时，只有这个窗口会转到那台设备上，其他窗口留在原处。
+
+当您打开第一个远程窗口时，Ferry Host 会在另一台 Mac 上为您的设备创建一个虚拟显示器。它将窗口所在区域编码为 HEVC 视频，连同声音、菜单和指针形状一起传回。通过 Tailscale 连接时，Ferry 会先以较低的码率传输，再根据网络状况调整。
 
 ## 快速开始
 
@@ -145,9 +147,9 @@ Ferry 免费且开源，采用 GPL-3.0 许可证。
 
 - 操作远程窗口时，Ferry 会使用另一台 Mac 唯一的指针，因此坐在那台 Mac 前的人无法同时操作（结束后指针会回到原位）。
 - 带入第一个窗口时需要创建虚拟显示器，大约耗时两秒。
-- 暂不支持在两台 Mac 之间拖放或复制粘贴文件。
+- 将文件拖到远程窗口上，文件会存入另一台 Mac 的「下载」文件夹，Ferry 还会尝试将文件交给指针下的应用。文件暂时只能单向拖入，每次最多 4 GB、500 个文件。文件夹请先压缩。
 - 远程应用的声音在这台 Mac 播放的同时，仍会在另一台 Mac 自身的扬声器中播放。
-- 另一台 Mac 同一时间仅服务一台设备，新的连接会接管当前会话。
+- 较早版本的 Ferry Host 一次只能连接一台设备。要同时连接多台设备或接收文件，请更新共享窗口的 Mac。
 - 在 macOS 27 上，系统的「正在共享」胶囊会遮挡被采集窗口的红、黄、绿按钮；请改用「送回」、⌘W 和 ⌘M。
 
 </details>

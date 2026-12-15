@@ -59,4 +59,58 @@ final class OutlineTests: XCTestCase {
         XCTAssertLessThan(cut[5], 150)
         XCTAssertEqual(cut[6], 255)
     }
+
+    /// Chrome's address bar suggestions: a card in a window with a
+    /// see-through margin, 16 points round it and 28 below, at 2 pixels a point.
+    func testTheMarginRoundACardIsMeasured() {
+        let side = 113, middle = 56
+        var patch = [UInt8](repeating: 255, count: side * side)
+        for row in 0..<side {
+            for column in 0..<side {
+                let fromTop = row, fromBottom = side - 1 - row
+                let fromLeft = column, fromRight = side - 1 - column
+                if fromTop < 32 || fromLeft < 32 || fromRight < 32 || fromBottom < 56 { patch[row * side + column] = 0 }
+            }
+        }
+        let shape = WindowShape(windowID: 1, side: side, scale: 2, alpha: Data(patch))
+        XCTAssertEqual(shape.solidInsets, SolidInsets(top: 16, left: 16, bottom: 28, right: 16))
+        XCTAssertEqual(patch[middle * side + middle], 255)
+    }
+
+    func testASolidWindowHasNoMargin() {
+        XCTAssertEqual(WindowShape(windowID: 1, side: 0, scale: 2, alpha: Data()).solidInsets, .zero)
+    }
+
+    func testAMenuInALargerWindowIsMeasuredFromItsMask() throws {
+        let width = 40, height = 30
+        var mask = [UInt8](repeating: 0, count: width * height)
+        for y in 6..<20 { for x in 4..<30 { mask[y * width + x] = 255 } }
+        let packed = try (Data(mask) as NSData).compressed(using: .zlib) as Data
+        let shape = WindowShape(windowID: 1, side: 0, scale: 2, alpha: Data(),
+                                maskWidth: width, maskHeight: height, mask: packed)
+        XCTAssertEqual(shape.solidInsets, SolidInsets(top: 3, left: 2, bottom: 5, right: 5))
+    }
+
+    // MARK: A pop-up's bubble
+
+    func testAPopUpIsCutToItsBubble() throws {
+        // Calendar's pop-up, 323 x 239 points at 2x.
+        let alpha = try XCTUnwrap(Outline.popUpBubble(width: 646, height: 478, scale: 2))
+        func at(_ x: Int, _ y: Int) -> UInt8 { alpha[y * 646 + x] }
+        XCTAssertEqual(at(323, 239), 255, "the middle")
+        XCTAssertEqual(at(323, 20), 0, "the margin above the bubble")
+        XCTAssertEqual(at(10, 239), 0, "the margin left of it")
+        XCTAssertEqual(at(323, 30), 255, "just inside its top edge")
+        XCTAssertEqual(at(630, 239), 0, "the margin right of it")
+        XCTAssertEqual(at(28, 28), 0, "its rounded corner")
+        XCTAssertEqual(at(60, 60), 255, "inside the corner's curve")
+        let packed = try (Data(alpha) as NSData).compressed(using: .zlib) as Data
+        let shape = WindowShape(windowID: 1, side: 0, scale: 2, alpha: Data(), maskWidth: 646, maskHeight: 478, mask: packed)
+        XCTAssertEqual(shape.solidInsets, SolidInsets(top: 13, left: 13, bottom: 13, right: 13))
+    }
+
+    func testAPopUpStillGrowingInHasNoBubble() {
+        // 79 x 59 points: no room for a bubble with its corners.
+        XCTAssertNil(Outline.popUpBubble(width: 158, height: 118, scale: 2))
+    }
 }

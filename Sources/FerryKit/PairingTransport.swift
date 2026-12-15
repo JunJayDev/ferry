@@ -54,7 +54,9 @@ public final class PairingServer {
     private let identity: DeviceIdentity
     private let store: PairingStore
     private let queue: DispatchQueue
-    private let listener: NWListener
+    private let socket: ListeningPort
+    public var state: ListeningState { socket.state }
+    public var onStateChange: ((ListeningState) -> Void)? { didSet { socket.onStateChange = onStateChange } }
     private var current: FerryConnection?
     private var request: PairingRequest?
     /// Connected, nothing said yet. A client's system tries several routes
@@ -74,33 +76,22 @@ public final class PairingServer {
         self.identity = identity
         self.store = store
         self.queue = queue
-        listener = try NWListener(using: PairingTransport.parameters(),
-                                  on: NWEndpoint.Port(rawValue: port) ?? .any)
+        socket = ListeningPort(port: port, queue: queue)
     }
 
     public func start() {
-        listener.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
-            switch state {
-            case .ready:
-                let port = self.listener.port?.rawValue ?? 0
-                Log.info("pairing: listening on port \(port)")
-                self.onReady?(port)
-            case .failed(let error):
-                Log.error("pairing: listener \(error)")
-            default:
-                break
-            }
+        socket.onReady = { [weak self] port in self?.onReady?(port) }
+        socket.onConnection = { [weak self] nw in self?.accept(nw) }
+        socket.start { port in
+            try NWListener(using: PairingTransport.parameters(), on: NWEndpoint.Port(rawValue: port) ?? .any)
         }
-        listener.newConnectionHandler = { [weak self] nw in self?.accept(nw) }
-        listener.start(queue: queue)
     }
 
     public func stop() {
         current?.cancel()
         silent.forEach { $0.cancel() }
         silent.removeAll()
-        listener.cancel()
+        socket.stop()
     }
 
     private func accept(_ nw: NWConnection) {

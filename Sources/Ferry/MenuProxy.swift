@@ -4,7 +4,12 @@ import FerryKit
 
 /// Shows the remote app's menus in the local menu bar while one of its
 /// windows has the keyboard, and passes a chosen item back to the host.
+/// There is one per Mac connected to, and the menu bar shows one of them:
+/// the one of the Mac whose window has the keyboard.
 final class MenuProxy: NSObject, NSMenuDelegate {
+    /// The proxy whose menus are in the menu bar now.
+    private static weak var shown: MenuProxy?
+
     private let send: (ClientMessage) -> Void
     private var bar: MenuBar?
     /// Ferry's own menus other than the app menu, set aside while the remote
@@ -51,8 +56,13 @@ final class MenuProxy: NSObject, NSMenuDelegate {
     /// A mirrored window took the keyboard.
     func activate() {
         requestRefresh(force: true)
+        // Another Mac's menus go first, and Ferry's own come back, so that
+        // what is set aside below is Ferry's whatever order the Macs hear
+        // of the change in.
+        if let other = Self.shown, other !== self { other.deactivate() }
         guard !showing, let main = NSApp.mainMenu else { return }
         showing = true
+        Self.shown = self
         ownItems = Array(main.items.dropFirst())
         ownItems.forEach(main.removeItem)
         rebuild()
@@ -62,6 +72,7 @@ final class MenuProxy: NSObject, NSMenuDelegate {
     func deactivate() {
         guard showing, let main = NSApp.mainMenu else { return }
         showing = false
+        if Self.shown === self { Self.shown = nil }
         remoteItems.forEach(main.removeItem)
         remoteItems = []
         ownItems.forEach(main.addItem)

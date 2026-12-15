@@ -3,6 +3,7 @@
 #
 #   Ferry-<version>.dmg     Ferry (with Ferry Host inside) and a link to /Applications
 #   ferry-appcast.xml       the update feed, signed with the update key
+# and writes the disk image's version and checksum into Casks/ferry.rb.
 #
 # Both go to $FERRY_DOWNLOADS (Support/Release.conf), side by side; Ferry
 # looks for updates there. Ferry Host has no feed of its own: it is updated
@@ -66,6 +67,16 @@ else
 fi
 
 FERRY_UPDATES=1 FERRY_SIGN_IDENTITY=$IDENTITY Scripts/build.sh
+# A release connects only through pairing: the development secret's code
+# (FERRY_DEV_SECRET, see Scripts/build.sh) must not be in it.
+for exe in build/Ferry.app/Contents/MacOS/Ferry "build/Ferry.app/Contents/Library/LoginItems/Ferry Host.app/Contents/MacOS/FerryHost" \
+           build/Ferry.app/Contents/Helpers/FerryDockTile; do
+    # -a and the C locale: a plain grep finds nothing in a binary here.
+    if LC_ALL=C grep -a -q "FERRY_DEV_SECRET build" "$exe"; then
+        echo "package failed: $exe would accept the development secret" >&2
+        exit 1
+    fi
+done
 
 OUT=${FERRY_DIST:-build/dist}
 mkdir -p "$OUT"
@@ -123,6 +134,15 @@ if [ -n "${FERRY_NOTARY_PROFILE:-}" ]; then
     notarize "$dmg"
     xcrun stapler staple "$dmg"
 fi
+
+# The Homebrew cask points at this disk image among the release's files on
+# GitHub; its checksum is taken after stapling, which changes the file.
+case "$FERRY_DOWNLOADS" in
+https://github.com/*/releases/latest/download)
+    sum=$(shasum -a 256 "$dmg" | cut -d' ' -f1)
+    sed -i '' -E "s/^  version \".*\"/  version \"$FERRY_VERSION\"/; s/^  sha256 \".*\"/  sha256 \"$sum\"/" Casks/ferry.rb
+    echo "Casks/ferry.rb: $FERRY_VERSION, $sum (copy it to the tap repository with the release)" ;;
+esac
 
 # The feed lists this release only: its disk image is the one next to it.
 cp "$dmg" "$work/feed/"

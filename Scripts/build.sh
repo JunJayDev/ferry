@@ -13,6 +13,11 @@
 # Sparkle's public key; any other build never looks for updates. Ferry Host
 # never has a feed: it is updated with the Ferry it lives in.
 #
+# Every build but a release (FERRY_UPDATES=1) is compiled with
+# FERRY_DEV_SECRET: it accepts and uses the secret Scripts/deploy.sh puts on
+# both Macs (FerrySecurity.developmentKey). A release has no such code and
+# only ever connects through pairing.
+#
 # Signing uses a real identity when there is one: macOS ties the Screen
 # Recording and Accessibility grants to the signature, and an ad-hoc signature
 # changes with every build, which throws the grants away each time. The first
@@ -39,14 +44,17 @@ if [ "${FERRY_UPDATES:-0}" = 1 ] && [ -z "$FERRY_SPARKLE_PUBLIC_KEY" ]; then
     exit 1
 fi
 
+DEV=(-Xswiftc -DFERRY_DEV_SECRET)
+[ "${FERRY_UPDATES:-0}" = 1 ] && DEV=()
+
 # Keep the compiler's full output in build/build.log; print only the errors.
 mkdir -p build
-if ! swift build -c "$CONFIG" > build/build.log 2>&1; then
+if ! swift build -c "$CONFIG" ${DEV[@]+"${DEV[@]}"} > build/build.log 2>&1; then
     sed -E $'s/\x1b\\[[0-9;]*m//g' build/build.log | grep -E -A6 '(error|fatal):' | grep -vE '^(Failed frontend command|/Applications/Xcode)' | cut -c1-240 | head -80
     echo "build failed; full output: build/build.log" >&2
     exit 1
 fi
-BIN=$(swift build -c "$CONFIG" --show-bin-path)
+BIN=$(swift build -c "$CONFIG" ${DEV[@]+"${DEV[@]}"} --show-bin-path)
 
 SPARKLE=.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework
 

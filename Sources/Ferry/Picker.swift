@@ -3,8 +3,23 @@ import FerryClientKit
 import FerryKit
 import SwiftUI
 
+/// A window of one of the Macs: the Mac (`MacLink.id`) and the window's
+/// number there. Two Macs may have windows of the same number.
+struct WindowKey: Hashable {
+    var mac: Int
+    var id: UInt32
+}
+
+/// An app one of the Macs could open, by where it is there.
+struct AppPath: Hashable {
+    var mac: Int
+    var path: String
+}
+
 /// What the window list shows.
 final class PickerModel: ObservableObject {
+    /// What the window shows when it is about one Mac, or none: with several
+    /// Macs it is `ready`, and each Mac's own state is in `macs`.
     enum Status: Equatable {
         /// No host chosen yet: the Macs to choose from.
         case choosing
@@ -16,6 +31,67 @@ final class PickerModel: ObservableObject {
         case pairing(Pairing)
     }
 
+    /// One Mac this Mac is connected to, or trying to be, and what the list
+    /// shows of it.
+    struct MacGroup: Identifiable, Equatable {
+        enum State: Equatable {
+            case connecting
+            case ready
+            case failed(String)
+            /// An older host, which serves one device at a time, gave this
+            /// Mac's place to another device.
+            case replaced
+            /// There is no key for it yet.
+            case needsPairing
+        }
+
+        /// `MacLink.id`.
+        let id: Int
+        var name: String
+        var address: String
+        /// The id the Mac is paired under, when known: what its card in the
+        /// list of Macs is.
+        var hostID: String?
+        var state: State = .connecting
+        /// The failure is one pairing again could mend.
+        var canPair = true
+        var windows: [WindowInfo] = []
+        /// Its apps' small icons, by process.
+        var icons: [Int32: NSImage] = [:]
+        /// Small pictures of its windows, by their number.
+        var previews: [UInt32: NSImage] = [:]
+        /// The apps it could open, and their icons by where each is.
+        var apps: [LaunchableApp] = []
+        var appIcons: [String: NSImage] = [:]
+    }
+
+    /// In the order they were connected.
+    @Published var macs: [MacGroup] = []
+    /// The list of Macs is shown while connected, to connect another.
+    @Published var addingMac = false
+
+    /// Changes one Mac's part of the list; nothing is published when nothing changed.
+    func update(mac id: Int, _ change: (inout MacGroup) -> Void) {
+        guard let index = macs.firstIndex(where: { $0.id == id }) else { return }
+        var group = macs[index]
+        change(&group)
+        if group != macs[index] { macs[index] = group }
+    }
+
+    /// The Mac whose card this is, when it is connected or being connected.
+    func group(for card: HostCard) -> MacGroup? {
+        let address = Discovery.normalized(card.host.address)
+        return macs.first { $0.hostID == card.id || Discovery.normalized($0.address) == address }
+    }
+
+    /// Each Mac under a heading of its own: only when there are several.
+    var showsMacHeaders: Bool { macs.count > 1 }
+
+    /// The title bar's name: the connected Mac's, or how many there are.
+    var titleName: String {
+        macs.count > 1 ? L("\(macs.count) 台 Mac", "\(macs.count) Macs") : hostName
+    }
+
     enum Pairing: Equatable {
         /// Reaching the host's pairing port.
         case contacting(String)
@@ -24,25 +100,18 @@ final class PickerModel: ObservableObject {
     }
 
     @Published var status: Status = .connecting
+    /// The one Mac's name, while the window is about one.
     @Published var hostName = ""
+    /// The address field, and the one Mac's address.
     @Published var address = ""
-    @Published var windows: [WindowInfo] = []
-    @Published var icons: [Int32: NSImage] = [:]
-    /// Small pictures of the windows, by their ID on the other Mac.
-    @Published var previews: [UInt32: NSImage] = [:]
     @Published var search = ""
     @Published var notice: String?
     /// The failure is one pairing again could mend: not when the host
     /// turned this Mac away with a reason (missing permissions there).
     @Published var failureCanPair = true
-    @Published var pulling: UInt32?
-    /// The apps the other Mac could open, running or not, in the order of
-    /// their names. Empty for a host that does not say.
-    @Published var apps: [LaunchableApp] = []
-    /// Their icons, by where each app is on the other Mac.
-    @Published var appIcons: [String: NSImage] = [:]
-    /// The app being opened on the other Mac, until its window is here.
-    @Published var opening: String?
+    @Published var pulling: WindowKey?
+    /// The app being opened on one of the Macs, until its window is here.
+    @Published var opening: AppPath?
     /// What the list shows of the other Mac while nothing is searched for:
     /// its open windows, or the apps it could open. Under the windows the
     /// apps were out of sight below everything that is open there.
@@ -77,6 +146,7 @@ final class PickerModel: ObservableObject {
     @Published var canShare = true
     /// Whether Ferry Host, sharing this Mac, has both permissions (nil:
     /// not known, or not sharing).
+    @Published var sharingIssue: String?
     @Published var sharingReady: Bool?
     /// The "?" popovers.
     @Published var showingHelp = false
@@ -104,14 +174,21 @@ final class PickerModel: ObservableObject {
     /// The gear: the Settings window.
     var onOpenSettings: (() -> Void)?
 
-    var onPull: ((WindowInfo) -> Void)?
-    var onRelease: ((WindowInfo) -> Void)?
-    /// Opens an app on the other Mac and fetches its window.
-    var onOpenApp: ((LaunchableApp) -> Void)?
+    /// A window of a Mac (`MacGroup.id`) is clicked, or sent back.
+    var onPull: ((Int, WindowInfo) -> Void)?
+    var onRelease: ((Int, WindowInfo) -> Void)?
+    /// Opens an app on a Mac and fetches its window.
+    var onOpenApp: ((Int, LaunchableApp) -> Void)?
     var onConnect: ((String) -> Void)?
     var onChoose: ((DiscoveredHost) -> Void)?
-    /// Leaves the connected Mac for the list of Macs.
+    /// Leaves every connected Mac for the list of Macs.
     var onDisconnect: (() -> Void)?
+    /// One Mac of several: tried again (also to take it back), paired, left.
+    var onReconnect: ((Int) -> Void)?
+    var onPairMac: ((Int) -> Void)?
+    var onDisconnectMac: ((Int) -> Void)?
+    /// Shows the list of Macs, to connect another one.
+    var onAddMac: (() -> Void)?
     var onPair: ((String) -> Void)?
     var onCancelPairing: (() -> Void)?
     /// Opens the Tailscale app, or the page to get it from.
@@ -164,9 +241,16 @@ final class PickerModel: ObservableObject {
         return cards
     }
 
-    /// The windows the search lets through, in the order of their apps'
-    /// names, each app's windows together.
-    var shownWindows: [WindowInfo] {
+    /// Every Mac's windows, in the order of the Macs.
+    var windows: [WindowInfo] { macs.flatMap(\.windows) }
+
+    /// Every Mac's windows the search lets through, as the list shows them.
+    var shownWindows: [WindowInfo] { macs.flatMap(shownWindows(of:)) }
+
+    /// The windows of one Mac the search lets through, in the order of their
+    /// apps' names, each app's windows together.
+    func shownWindows(of group: MacGroup) -> [WindowInfo] {
+        let windows = group.windows
         let needle = search.trimmingCharacters(in: .whitespaces).lowercased()
         let shown = needle.isEmpty ? windows : windows.filter {
             $0.app.lowercased().contains(needle) || $0.title.lowercased().contains(needle)
@@ -182,14 +266,53 @@ final class PickerModel: ObservableObject {
             .flatMap { byApp[$0] ?? [] }
     }
 
-    /// The apps the search lets through.
-    var shownApps: [LaunchableApp] {
+    /// The apps of one Mac the search lets through.
+    func shownApps(of group: MacGroup) -> [LaunchableApp] {
         let needle = search.trimmingCharacters(in: .whitespaces)
-        return needle.isEmpty ? apps : apps.filter { $0.matches(needle) }
+        return needle.isEmpty ? group.apps : group.apps.filter { $0.matches(needle) }
+    }
+
+    /// Some Mac says which apps it could open.
+    var listsApps: Bool { macs.contains { !$0.apps.isEmpty } }
+}
+
+/// The texts about several Macs at once.
+enum MacsCopy {
+    static var connecting: String { L("正在连接…", "Connecting…") }
+    static var connected: String { L("已连接", "Connected") }
+    static var notConnected: String { L("未连接", "Not Connected") }
+    static var replaced: String { L("已被另一台设备接管", "Taken Over by Another Device") }
+    static var replacedDetail: String { L("这台 Mac 一次只能连接一台设备。", "This Mac serves one device at a time.") }
+    static var needsPairing: String { L("需要配对", "Pairing Required") }
+    static var noWindows: String { L("没有打开的窗口。", "No open windows.") }
+    static var connectAnother: String { L("连接其他 Mac…", "Connect Another Mac…") }
+    static var disconnectAll: String { L("断开所有 Mac", "Disconnect All Macs") }
+    static var back: String { L("返回", "Back") }
+    /// A window another device has now; fetching it takes it from there.
+    static func elsewhere(_ device: String) -> String { L("正在 \(device) 上", "On \(device)") }
+    static func taken(_ title: String, by device: String) -> String {
+        L("「\(title)」已移到 \(device) 上。", "“\(title)” moved to \(device).")
+    }
+    static var limit: String {
+        L("最多可同时连接 \(Ferry.maxDevices) 台 Mac。请先断开其中一台。",
+          "You can connect to up to \(Ferry.maxDevices) Macs at once. Disconnect one first.")
+    }
+    /// A notice from one of several Macs says which.
+    static func from(_ mac: String, _ text: String) -> String { L("\(mac)：\(text)", "\(mac): \(text)") }
+    static func sendBack(_ window: String, mac: String?) -> String {
+        guard let mac else { return L("送回：\(window)", "Send Back: \(window)") }
+        return L("送回：\(window)（\(mac)）", "Send Back: \(window) (\(mac))")
     }
 }
 
 /// The texts of the part of the list that opens apps on the other Mac.
+enum DropCopy {
+    static var folders: String { L("不支持发送文件夹，请先压缩。", "Folders cannot be sent. Compress them first.") }
+    static var failed: String { L("无法将文件发送到另一台 Mac。", "The files could not be sent to the other Mac.") }
+    static var tooLarge: String { L("一次最多发送 4 GB、500 个文件。", "You can send up to 4 GB and 500 files at a time.") }
+    static var saved: String { L("文件未被窗口接收，已存入另一台 Mac 的“下载”文件夹。", "The window did not accept the files. They were saved to the Downloads folder on the other Mac.") }
+}
+
 enum LaunchCopy {
     static var heading: String { L("另一台 Mac 上的 App", "Apps on the Other Mac") }
     static func tooltip(_ name: String) -> String { L("在另一台 Mac 上打开“\(name)”，并将窗口移到这台 Mac", "Open \(name) on the other Mac and bring its window to this Mac") }
@@ -203,9 +326,18 @@ enum LaunchCopy {
 struct PickerView: View {
     @ObservedObject var model: PickerModel
 
+    private var pairing: Bool {
+        if case .pairing = model.status { return true }
+        return false
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             switch model.status {
+            case .pairing(let pairing):
+                pairingView(pairing)
+            case _ where model.addingMac:
+                Chooser(model: model)
             case .ready:
                 WindowList(model: model)
             case .choosing, .failed:
@@ -214,8 +346,6 @@ struct PickerView: View {
                 WaitingScreen(title: L("正在连接到 \(target)…", "Connecting to \(target)…"))
             case .replaced:
                 replacedView
-            case .pairing(let pairing):
-                pairingView(pairing)
             }
             if let banner = microphoneBanner {
                 banner
@@ -231,7 +361,16 @@ struct PickerView: View {
         .toolbar {
             // The connected list has its own row of buttons (WindowList),
             // the gear at its end; the other screens have the gear alone.
-            if model.status == .ready {
+            if model.addingMac && !pairing {
+                // The list of Macs while connected: back to the windows.
+                ToolbarItem(placement: .navigation) {
+                    Button { model.addingMac = false } label: {
+                        Label(MacsCopy.back, systemImage: "chevron.left")
+                    }
+                    .help(MacsCopy.back)
+                }
+                ToolbarItem(placement: .automatic) { SettingsMenu(model: model) }
+            } else if model.status == .ready {
                 // The connected Mac's name, its windows' count and a ⌄: a
                 // click switches to another Mac. Drawn here, as the window's
                 // own title shows no menu (the window keeps the name for
@@ -240,7 +379,7 @@ struct PickerView: View {
                     Menu { SwitchMacItems(model: model) } label: {
                         HStack(spacing: 6) {
                             VStack(alignment: .leading, spacing: 0) {
-                                Text(model.hostName).font(.headline).lineLimit(1)
+                                Text(model.titleName).font(.headline).lineLimit(1)
                                 Text(windowCount).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Image(systemName: "chevron.down")
@@ -252,7 +391,7 @@ struct PickerView: View {
                     .menuStyle(.button)
                     .buttonStyle(.plain)
                     .fixedSize()
-                    .help(L("切换 Mac", "Switch Mac"))
+                    .help(L("连接或断开 Mac", "Connect or Disconnect Macs"))
                 }
                 // What the hidden title used to fill: the list's buttons stay
                 // at the right end.
@@ -263,6 +402,7 @@ struct PickerView: View {
         }
     }
 
+    /// Every connected Mac's together.
     private var windowCount: String { Self.windowCount(model.windows.count) }
 
     static func windowCount(_ count: Int) -> String {
@@ -425,7 +565,8 @@ private struct Chooser: View {
                 if !model.hostCards.isEmpty {
                     VStack(spacing: 10) {
                         ForEach(model.hostCards) { card in
-                            HostCardView(card: card, paired: model.pairedIDs.contains(card.id)) { model.onChoose?(card.host) }
+                            HostCardView(card: card, paired: model.pairedIDs.contains(card.id),
+                                         connected: model.group(for: card)?.state == .ready) { model.onChoose?(card.host) }
                         }
                     }
                     .padding(.top, 24)
@@ -466,13 +607,13 @@ private struct Chooser: View {
             Hero {
                 AppIconView(side: 72)
             } title: {
-                model.sharingReady == false ? L("完成共享设置", "Finish Setting Up Sharing") : L("窗口共享已就绪", "Window Sharing Is Ready")
+                model.sharingReady != true ? L("窗口共享尚未就绪", "Window Sharing Isn’t Ready") : L("窗口共享已就绪", "Window Sharing Is Ready")
             } line: {
-                model.sharingReady == false
-                    ? L("Ferry Host 需要权限才能共享窗口。", "Ferry Host needs permissions to share windows.")
+                model.sharingReady != true
+                    ? (model.sharingIssue ?? L("正在检查共享状态…", "Checking sharing status…"))
                     : L("现可在另一台 Mac 的 Ferry 中使用这台 Mac 的窗口。", "You can now use this Mac’s windows in Ferry on another Mac.")
             } actions: {
-                if model.sharingReady == false {
+                if model.sharingReady != true {
                     Button(L("打开 Ferry Host 设置", "Open Ferry Host Settings")) { model.onOpenHostSetup?() }
                         .buttonStyle(.prominent)
                         .keyboardShortcut(.defaultAction)
@@ -552,6 +693,8 @@ private struct Chooser: View {
 private struct HostCardView: View {
     let card: PickerModel.HostCard
     let paired: Bool
+    /// This Mac uses its windows now: choosing it shows them.
+    var connected = false
     let action: () -> Void
     @State private var hovering = false
 
@@ -566,6 +709,9 @@ private struct HostCardView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     HStack(spacing: 5) {
+                        if connected {
+                            Badge(MacsCopy.connected, tint: MacLook.success, symbol: "link")
+                        }
                         if paired {
                             Badge(L("已配对", "Paired"), tint: MacLook.success, symbol: "checkmark")
                         }
@@ -983,12 +1129,21 @@ private struct WindowList: View {
     /// A row in a list card, the app's own row too.
     static let rowHeight: CGFloat = 30
 
+    /// One Mac's part of the list: what of it the search and the scope let through.
+    private struct Section: Identifiable {
+        let group: PickerModel.MacGroup
+        let windows: [WindowInfo]
+        let apps: [LaunchableApp]
+        var id: Int { group.id }
+        var isEmpty: Bool { windows.isEmpty && apps.isEmpty }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 searchField
                 // Only for a host that says which apps it could open.
-                if !model.apps.isEmpty {
+                if model.listsApps {
                     Picker(selection: $model.scope) {
                         Text(L("窗口", "Windows")).tag(PickerModel.Scope.windows)
                         Text(L("App", "Apps")).tag(PickerModel.Scope.apps)
@@ -1009,13 +1164,16 @@ private struct WindowList: View {
             // A search looks through both; otherwise the one chosen beside
             // the search field.
             let searching = !model.search.trimmingCharacters(in: .whitespaces).isEmpty
-            let shown = searching || model.scope == .windows || model.apps.isEmpty ? model.shownWindows : []
-            let apps = searching || model.scope == .apps ? model.shownApps : []
-            if shown.isEmpty && apps.isEmpty {
+            let sections = model.macs.map { group in
+                Section(group: group,
+                        windows: searching || model.scope == .windows || group.apps.isEmpty ? model.shownWindows(of: group) : [],
+                        apps: searching || model.scope == .apps ? model.shownApps(of: group) : [])
+            }
+            if !model.showsMacHeaders && sections.allSatisfy(\.isEmpty) {
                 Spacer()
                 if !searching {
                     ContentUnavailableView(L("另一台 Mac 上没有打开的窗口。", "No open windows on the other Mac."), systemImage: "macwindow")
-                } else if model.apps.isEmpty {
+                } else if !model.listsApps {
                     ContentUnavailableView(L("没有匹配的窗口。", "No matching windows."), systemImage: "magnifyingglass")
                 } else {
                     ContentUnavailableView(LaunchCopy.noMatches, systemImage: "magnifyingglass")
@@ -1024,13 +1182,26 @@ private struct WindowList: View {
             } else {
                 ScrollView {
                     VStack(spacing: Self.gap) {
-                        if !shown.isEmpty {
-                            switch model.listStyle {
-                            case .grid: grid(shown)
-                            case .list: list(shown)
+                        ForEach(sections) { section in
+                            // Several Macs: each under its name and state.
+                            if model.showsMacHeaders {
+                                MacHeader(group: section.group, model: model)
+                                if section.isEmpty, section.group.state == .ready {
+                                    Text(searching ? (model.listsApps ? LaunchCopy.noMatches : L("没有匹配的窗口。", "No matching windows.")) : MacsCopy.noWindows)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.secondary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.horizontal, WindowRow.cardPadding + WindowRow.inset)
+                                }
                             }
+                            if !section.windows.isEmpty {
+                                switch model.listStyle {
+                                case .grid: grid(section.windows, of: section.group)
+                                case .list: list(section.windows, of: section.group)
+                                }
+                            }
+                            if !section.apps.isEmpty { launcher(section.apps, of: section.group, heading: searching) }
                         }
-                        if !apps.isEmpty { launcher(apps, heading: searching) }
                     }
                     .padding(.horizontal, Self.gutter)
                     .padding(.bottom, Self.gutter)
@@ -1042,7 +1213,8 @@ private struct WindowList: View {
             // .automatic: at the right end of the row (.primaryAction is the
             // left end on the Mac).
             ToolbarItemGroup(placement: .automatic) {
-                if model.tailscale != nil { awayBadge }
+                // About the one Mac connected: with several it would not say which.
+                if model.tailscale != nil && !model.showsMacHeaders { awayBadge }
                 Picker(selection: $model.listStyle) {
                     Label(L("网格视图", "Grid View"), systemImage: "square.grid.2x2").tag(PickerModel.ListStyle.grid)
                         .help(L("网格视图", "Grid View"))
@@ -1058,22 +1230,22 @@ private struct WindowList: View {
         }
     }
 
-    private func grid(_ shown: [WindowInfo]) -> some View {
+    private func grid(_ shown: [WindowInfo], of group: PickerModel.MacGroup) -> some View {
         // A row is as tall as its tallest picture, so the space between rows
         // is the same whatever shape the windows are.
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 280), spacing: Self.gutter, alignment: .bottom)],
                   spacing: Self.gap) {
             ForEach(shown) { window in
-                WindowCard(window: window, icon: model.icons[window.pid], preview: model.previews[window.id],
-                           busy: model.pulling == window.id,
-                           action: { model.onPull?(window) },
-                           release: { model.onRelease?(window) })
+                WindowCard(window: window, icon: group.icons[window.pid], preview: group.previews[window.id],
+                           busy: model.pulling == WindowKey(mac: group.id, id: window.id),
+                           action: { model.onPull?(group.id, window) },
+                           release: { model.onRelease?(group.id, window) })
             }
         }
     }
 
     /// Each app a card: its icon and name, then a row per window.
-    private func list(_ shown: [WindowInfo]) -> some View {
+    private func list(_ shown: [WindowInfo], of group: PickerModel.MacGroup) -> some View {
         var groups: [[WindowInfo]] = []
         for window in shown {
             if groups.last?.first?.pid == window.pid { groups[groups.count - 1].append(window) } else { groups.append([window]) }
@@ -1084,7 +1256,7 @@ private struct WindowList: View {
             ForEach(groups, id: \.first!.pid) { windows in
                 VStack(spacing: 0) {
                     HStack(spacing: 8) {
-                        if let icon = model.icons[windows[0].pid] {
+                        if let icon = group.icons[windows[0].pid] {
                             Image(nsImage: icon).resizable().frame(width: 18, height: 18)
                         }
                         Text(windows[0].app)
@@ -1095,9 +1267,9 @@ private struct WindowList: View {
                     .padding(.horizontal, WindowRow.inset)
                     .frame(height: Self.rowHeight)
                     ForEach(windows) { window in
-                        WindowRow(window: window, busy: model.pulling == window.id,
-                                  action: { model.onPull?(window) },
-                                  release: { model.onRelease?(window) })
+                        WindowRow(window: window, busy: model.pulling == WindowKey(mac: group.id, id: window.id),
+                                  action: { model.onPull?(group.id, window) },
+                                  release: { model.onRelease?(group.id, window) })
                             .frame(height: Self.rowHeight)
                     }
                 }
@@ -1111,7 +1283,7 @@ private struct WindowList: View {
     /// here. Icons with their names under them where windows are pictures,
     /// rows in a card where they are rows. With a heading under the windows
     /// a search found.
-    private func launcher(_ apps: [LaunchableApp], heading: Bool) -> some View {
+    private func launcher(_ apps: [LaunchableApp], of group: PickerModel.MacGroup, heading: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if heading {
                 Text(LaunchCopy.heading)
@@ -1124,16 +1296,16 @@ private struct WindowList: View {
             case .grid:
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 84, maximum: 120), spacing: 8, alignment: .top)], spacing: 12) {
                     ForEach(apps) { app in
-                        AppTile(app: app, icon: model.appIcons[app.path], busy: model.opening == app.path) {
-                            model.onOpenApp?(app)
+                        AppTile(app: app, icon: group.appIcons[app.path], busy: model.opening == AppPath(mac: group.id, path: app.path)) {
+                            model.onOpenApp?(group.id, app)
                         }
                     }
                 }
             case .list:
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 0)], spacing: 0) {
                     ForEach(apps) { app in
-                        AppRow(app: app, icon: model.appIcons[app.path], busy: model.opening == app.path) {
-                            model.onOpenApp?(app)
+                        AppRow(app: app, icon: group.appIcons[app.path], busy: model.opening == AppPath(mac: group.id, path: app.path)) {
+                            model.onOpenApp?(group.id, app)
                         }
                         .frame(height: Self.rowHeight)
                     }
@@ -1206,25 +1378,135 @@ private struct WindowList: View {
 }
 
 /// The menu under the connected Mac's name in the title bar: the Macs that
-/// share their windows, the connected one checked; a click on another
-/// leaves this one for it. Disconnect goes back to the list of Macs.
+/// share their windows, the connected ones checked. A click on another
+/// connects it as well; a click on a checked one leaves it. Disconnect
+/// leaves them all and goes back to the list of Macs.
 private struct SwitchMacItems: View {
     @ObservedObject var model: PickerModel
 
     var body: some View {
         ForEach(model.hostCards) { card in
-            Toggle(isOn: Binding(get: { isConnected(card) }, set: { _ in
-                if !isConnected(card) { model.onChoose?(card.host) }
+            Toggle(isOn: Binding(get: { model.group(for: card) != nil }, set: { on in
+                if let group = model.group(for: card) {
+                    if !on { model.onDisconnectMac?(group.id) }
+                } else if on {
+                    model.onChoose?(card.host)
+                }
             })) {
                 Text(card.host.name)
             }
         }
-        if !model.hostCards.isEmpty { Divider() }
-        Button(L("断开连接", "Disconnect")) { model.onDisconnect?() }
+        // Macs reached at an address typed in, which no card stands for.
+        ForEach(typedIn) { group in
+            Toggle(isOn: Binding(get: { true }, set: { on in if !on { model.onDisconnectMac?(group.id) } })) {
+                Text(group.name)
+            }
+        }
+        Divider()
+        Button(MacsCopy.connectAnother) { model.onAddMac?() }
+        Divider()
+        Button(model.macs.count > 1 ? MacsCopy.disconnectAll : L("断开连接", "Disconnect")) { model.onDisconnect?() }
     }
 
-    private func isConnected(_ card: PickerModel.HostCard) -> Bool {
-        card.host.address == model.address || card.host.name == model.hostName
+    private var typedIn: [PickerModel.MacGroup] {
+        model.macs.filter { group in !model.hostCards.contains { model.group(for: $0)?.id == group.id } }
+    }
+}
+
+/// One Mac's heading in the list while several are connected: its name,
+/// how its connection stands, and what can be done about that.
+private struct MacHeader: View {
+    let group: PickerModel.MacGroup
+    @ObservedObject var model: PickerModel
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "desktopcomputer")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(MacLook.accent)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(group.name)
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    stateLabel
+                }
+                if let detail {
+                    Text(detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(detail)
+                }
+            }
+            Spacer(minLength: 8)
+            actions
+            Button(L("断开连接", "Disconnect")) { model.onDisconnectMac?(group.id) }
+                .buttonStyle(.secondary)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, WindowRow.cardPadding + WindowRow.inset)
+        .padding(.top, 4)
+        .help(group.address)
+    }
+
+    @ViewBuilder private var stateLabel: some View {
+        HStack(spacing: 5) {
+            switch group.state {
+            case .connecting:
+                ProgressView().controlSize(.mini)
+                Text(MacsCopy.connecting)
+            case .ready:
+                Circle().fill(MacLook.success).frame(width: 6, height: 6)
+                Text(MacsCopy.connected)
+            case .failed:
+                Circle().fill(MacLook.warning).frame(width: 6, height: 6)
+                Text(MacsCopy.notConnected)
+            case .replaced:
+                Circle().fill(Color.secondary.opacity(0.6)).frame(width: 6, height: 6)
+                Text(MacsCopy.replaced)
+            case .needsPairing:
+                Circle().fill(MacLook.warning).frame(width: 6, height: 6)
+                Text(MacsCopy.needsPairing)
+            }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+
+    private var detail: String? {
+        switch group.state {
+        case .failed(let reason): return reason
+        case .replaced: return MacsCopy.replacedDetail
+        case .connecting, .ready, .needsPairing: return nil
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        switch group.state {
+        case .failed:
+            Button(L("重试", "Try Again")) { model.onReconnect?(group.id) }
+                .buttonStyle(.secondary)
+                .controlSize(.small)
+            if group.canPair {
+                Button(L("配对", "Pair")) { model.onPairMac?(group.id) }
+                    .buttonStyle(.secondary)
+                    .controlSize(.small)
+            }
+        case .replaced:
+            Button(L("重新接管", "Take Back")) { model.onReconnect?(group.id) }
+                .buttonStyle(.secondary)
+                .controlSize(.small)
+        case .needsPairing:
+            Button(L("配对", "Pair")) { model.onPairMac?(group.id) }
+                .buttonStyle(.secondary)
+                .controlSize(.small)
+        case .connecting, .ready:
+            EmptyView()
+        }
     }
 }
 
@@ -1266,6 +1548,11 @@ private struct WindowRow: View {
                         ProgressView().controlSize(.small)
                     } else if window.onStage {
                         Badge(L("在此 Mac 上", "On This Mac"))
+                    } else if let device = window.elsewhere {
+                        Text(MacsCopy.elsewhere(device))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     } else if window.minimized {
                         Text(L("已最小化", "Minimized"))
                             .font(.system(size: 11))
@@ -1475,6 +1762,16 @@ private struct WindowCard: View {
             if window.onStage {
                 Badge(L("在此 Mac 上", "On This Mac"), tint: .white)
                     .background(MacLook.action, in: Capsule())
+                    .padding(8)
+            } else if let device = window.elsewhere {
+                // Another device has it; a click takes it from there.
+                Text(MacsCopy.elsewhere(device))
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(.regularMaterial, in: Capsule())
                     .padding(8)
             } else if window.minimized {
                 Text(L("已最小化", "Minimized"))

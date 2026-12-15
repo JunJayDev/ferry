@@ -14,6 +14,8 @@ final class Stage {
     /// system fault.
     private var decoy: CGVirtualDisplay?
     let displayID: CGDirectDisplayID
+    /// The display's serial number, its own among the stages up.
+    let slot: UInt32
     let scale: Double
     let refreshRate: Double
     /// Full size in points.
@@ -36,9 +38,10 @@ final class Stage {
         }
     }
 
-    private init(display: CGVirtualDisplay, decoy: CGVirtualDisplay?, scale: Double, refreshRate: Double) {
+    private init(display: CGVirtualDisplay, decoy: CGVirtualDisplay?, slot: UInt32, scale: Double, refreshRate: Double) {
         self.display = display
         self.decoy = decoy
+        self.slot = slot
         self.displayID = display.displayID
         self.scale = scale
         self.refreshRate = refreshRate
@@ -76,8 +79,39 @@ final class Stage {
     /// So nothing is assumed. The stage is always checked with `StageCheck`,
     /// and one that fails is taken down and built again in the next company,
     /// until one passes. What passed is remembered and tried first next time.
-    static func create(visibleSize: CGSize, scale: Double, refreshRate: Double,
+    ///
+    /// With several devices there are several stages, but they are built one
+    /// at a time: building one rearranges the displays, puts their modes back
+    /// and checks the capture, and two of those interleaved would undo each
+    /// other. A second waits for the first. `verify` false leaves out the
+    /// capture check: only for `--stage-test` on a Mac where this program may
+    /// not record the screen, which a check would ask the user about.
+    static func create(visibleSize: CGSize, scale: Double, refreshRate: Double, verify: Bool = true,
                        completion: @escaping (Stage?) -> Void) {
+        Stage.oneAtATime { done in
+            startBuilding(visibleSize: visibleSize, scale: scale, refreshRate: refreshRate, verify: verify) { stage in
+                completion(stage)
+                done()
+            }
+        }
+    }
+
+    /// Main queue. Builds waiting for the one under way.
+    private static var building = false
+    private static var waiting: [(@escaping () -> Void) -> Void] = []
+
+    private static func oneAtATime(_ work: @escaping (@escaping () -> Void) -> Void) {
+        guard !building else { return waiting.append(work) }
+        building = true
+        work {
+            building = false
+            guard !waiting.isEmpty else { return }
+            oneAtATime(waiting.removeFirst())
+        }
+    }
+
+    private static func startBuilding(visibleSize: CGSize, scale: Double, refreshRate: Double, verify: Bool,
+                                      completion: @escaping (Stage?) -> Void) {
         var online: UInt32 = 0, active: UInt32 = 0
         CGGetOnlineDisplayList(0, nil, &online)
         CGGetActiveDisplayList(0, nil, &active)
@@ -90,7 +124,8 @@ final class Stage {
             order.removeAll { $0 == remembered }
             order.insert(remembered, at: 0)
         }
-        build(visibleSize: visibleSize, scale: scale, refreshRate: refreshRate, order: order, completion: completion)
+        build(visibleSize: visibleSize, scale: scale, refreshRate: refreshRate, order: verify ? order : [order[0]],
+              verify: verify, completion: completion)
     }
 
     /// The mode every display is in right now.
@@ -136,18 +171,22 @@ final class Stage {
     /// Builds the stage in the first company of `order`; if capturing it
     /// then returns something else, in the next.
     private static func build(visibleSize: CGSize, scale: Double, refreshRate: Double, order: [Company],
-                              completion: @escaping (Stage?) -> Void) {
+                              verify: Bool, completion: @escaping (Stage?) -> Void) {
         guard let company = order.first else {
             Log.error("stage: capturing the stage returns another display, whatever it is made with")
             return completion(nil)
         }
         let modesBefore = currentModes()
-        let decoy = company == .afterDecoy ? makeDecoy() : nil
+        // The lowest serial number no stage up has: the first stage is 1, as
+        // it always was, and a device coming back finds its number again.
+        let taken = Set(live.compactMap { $0.stage?.slot })
+        let slot = (1...).first { !taken.contains($0) }!
+        let decoy = company == .afterDecoy ? makeDecoy(slot: slot) : nil
         // Creation order is what matters, so let a decoy register first.
         DispatchQueue.main.asyncAfter(deadline: .now() + (decoy == nil ? 0 : 0.3)) {
             let factor = scale >= 2 ? 2.0 : 1.0
             let descriptor = makeDescriptor(
-                name: "Ferry Stage", product: 1,
+                name: "Ferry Stage", product: 1, slot: slot,
                 points: CGSize(width: visibleSize.width, height: visibleSize.height + menuBarGuess),
                 pixels: CGSize(width: visibleSize.width * factor,
                                height: (visibleSize.height + chromeAllowance) * factor))
@@ -158,7 +197,8 @@ final class Stage {
                 Log.error("stage: CGVirtualDisplay could not be created")
                 return completion(nil)
             }
-            let stage = Stage(display: display, decoy: decoy, scale: factor, refreshRate: refreshRate)
+            let stage = Stage(display: display, decoy: decoy, slot: slot, scale: factor, refreshRate: refreshRate)
+            live.append(Held(stage: stage))
 
             let wanted = CGSize(width: visibleSize.width, height: visibleSize.height + menuBarGuess)
             stage.apply(size: wanted) { ok in
@@ -166,7 +206,7 @@ final class Stage {
                     stage.destroy()
                     return completion(nil)
                 }
-                if company == .beforeDecoy { stage.decoy = makeDecoy() }
+                if company == .beforeDecoy { stage.decoy = makeDecoy(slot: slot) }
                 Log.info("stage: created display \(stage.displayID), \(company.rawValue)\(stage.decoy.map { " \($0.displayID)" } ?? "")")
                 DispatchQueue.main.asyncAfter(deadline: .now() + (company == .beforeDecoy ? 0.3 : 0)) {
                     stage.arrange()
@@ -175,6 +215,10 @@ final class Stage {
                         restore(modesBefore)
                         Log.info("stage: size \(stage.size), visible \(stage.visible), origin \(stage.origin)")
                         stage.reportHeldBack()
+                        guard verify else {
+                            Log.info("stage: ready, capture not checked")
+                            return completion(stage)
+                        }
                         StageCheck.run(stage: stage) { captured in
                             if captured {
                                 Log.info("stage: ready, capture verified")
@@ -185,7 +229,7 @@ final class Stage {
                             Log.info("stage: capture returned another display with the stage \(company.rawValue)")
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                                 build(visibleSize: visibleSize, scale: scale, refreshRate: refreshRate,
-                                      order: Array(order.dropFirst()), completion: completion)
+                                      order: Array(order.dropFirst()), verify: verify, completion: completion)
                             }
                         }
                     }
@@ -203,7 +247,12 @@ final class Stage {
     /// dialog, "What do you want to show on …?". A display of 640x400 pixels
     /// on 150x94 mm got that treatment every time; one described as below
     /// never did.
-    private static func makeDescriptor(name: String, product: UInt32, points: CGSize,
+    ///
+    /// Vendor, product and serial number name a display: macOS refuses a
+    /// second one under a name already taken (the second stage of
+    /// 2026-12-13: "could not be created" at once). Each stage therefore
+    /// has a serial number of its own, `slot`; the decoy is another product.
+    private static func makeDescriptor(name: String, product: UInt32, slot: UInt32, points: CGSize,
                                    pixels: CGSize) -> CGVirtualDisplayDescriptor {
         let descriptor = CGVirtualDisplayDescriptor()
         descriptor.queue = DispatchQueue.main
@@ -213,7 +262,7 @@ final class Stage {
         descriptor.sizeInMillimeters = CGSize(width: points.width / 109 * 25.4, height: points.height / 109 * 25.4)
         descriptor.vendorID = vendorID
         descriptor.productID = product
-        descriptor.serialNum = 1
+        descriptor.serialNum = slot
         descriptor.redPrimary = CGPoint(x: 0.64, y: 0.33)
         descriptor.greenPrimary = CGPoint(x: 0.30, y: 0.60)
         descriptor.bluePrimary = CGPoint(x: 0.15, y: 0.06)
@@ -221,9 +270,9 @@ final class Stage {
         return descriptor
     }
 
-    private static func makeDecoy() -> CGVirtualDisplay? {
+    private static func makeDecoy(slot: UInt32) -> CGVirtualDisplay? {
         let points = CGSize(width: 1280, height: 720)
-        let descriptor = makeDescriptor(name: "Ferry (unused)", product: 2, points: points,
+        let descriptor = makeDescriptor(name: "Ferry (unused)", product: 2, slot: slot, points: points,
                                     pixels: CGSize(width: points.width * 2, height: points.height * 2))
         guard let display = CGVirtualDisplay(descriptor: descriptor), display.displayID != 0 else { return nil }
         let settings = CGVirtualDisplaySettings()
@@ -258,7 +307,23 @@ final class Stage {
         display = nil
         decoy = nil
         Log.info("stage: display \(displayID) removed")
+        Stage.live.removeAll { $0.stage === self || $0.stage == nil }
+        // A stage past this one's corner hangs in the air now, and the
+        // system would pull it against whatever it chooses, perhaps along a
+        // real display's edge. Close the chain again once the display is gone.
+        guard !Stage.live.isEmpty else { return }
+        Stage.oneAtATime { done in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                Stage.live.compactMap(\.stage).forEach { $0.arrange() }
+                done()
+            }
+        }
     }
+
+    /// Stages up, in the order they were made: each is arranged past the
+    /// ones before it. Main queue.
+    private struct Held { weak var stage: Stage? }
+    private static var live: [Held] = []
 
     /// Switches the display to a single mode of `size` points and waits for it.
     private func apply(size: CGSize, completion: @escaping (Bool) -> Void) {
@@ -295,20 +360,29 @@ final class Stage {
     /// corner of the real displays, touching them along a single point of
     /// edge. Someone using the host's own screen therefore cannot slide the
     /// pointer or drag a window onto the stage by accident. The decoy goes
-    /// past the stage the same way.
+    /// past the stage the same way. A second stage, for another device, goes
+    /// past the corner of the first (or of its decoy): the stages run
+    /// diagonally away from the real displays, which touch only the first.
     private func arrange() {
         var count: UInt32 = 0
         var ids = [CGDirectDisplayID](repeating: 0, count: 16)
         CGGetOnlineDisplayList(16, &ids, &count)
-        let ours: Set<CGDirectDisplayID> = [displayID, decoy?.displayID ?? displayID]
-        let real = ids.prefix(Int(count)).filter { !ours.contains($0) }.map { CGDisplayBounds($0) }
-        guard let anchor = real.max(by: { $0.maxX < $1.maxX }) else { return }
+        // The real displays, and the stages made before this one.
+        let earlier = Stage.live.prefix { $0.stage !== self }.compactMap(\.stage).flatMap(\.displayIDs)
+        let others = ids.prefix(Int(count)).filter {
+            CGDisplayVendorNumber($0) != Stage.vendorID || earlier.contains($0)
+        }
+        guard let anchor = others.map({ CGDisplayBounds($0) }).max(by: { $0.maxX < $1.maxX }) else { return }
         let target = CGPoint(x: anchor.maxX, y: anchor.maxY - 1)
         let mirrored = CGDisplayIsInMirrorSet(displayID) != 0
         let current = CGDisplayBounds(displayID).origin
         let decoyTarget = CGPoint(x: target.x + size.width, y: target.y + size.height - 1)
-        let decoyPlaced = decoy.map { CGDisplayBounds($0.displayID).origin == decoyTarget } ?? true
-        guard mirrored || current != target || !decoyPlaced else { return }
+        // The system moves a display one point down to meet the corner
+        // exactly; that is in place. Arranging again for nothing would
+        // reconfigure every display, and another device's stage with them.
+        func near(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) <= 1 && abs(a.y - b.y) <= 1 }
+        let decoyPlaced = decoy.map { near(CGDisplayBounds($0.displayID).origin, decoyTarget) } ?? true
+        guard mirrored || !near(current, target) || !decoyPlaced else { return }
 
         var config: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&config) == .success, let config else { return }
@@ -366,6 +440,15 @@ final class Stage {
     /// The vendor number Ferry's displays carry: how they are told from the
     /// Mac's own.
     static let vendorID: UInt32 = 0xF3E1
+
+    /// Every display Ferry has made: the stages of all devices and their
+    /// decoys.
+    static func ferryDisplays() -> Set<CGDirectDisplayID> {
+        var count: UInt32 = 0
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        CGGetOnlineDisplayList(16, &ids, &count)
+        return Set(ids.prefix(Int(count)).filter { CGDisplayVendorNumber($0) == vendorID })
+    }
 
     /// The box around all displays, and around those that are not Ferry's.
     static func desktop() -> HostDesktop {

@@ -25,6 +25,26 @@ final class Swatches: NSView {
         window?.performDrag(with: event)
     }
 
+    /// Files dropped on the strip are written down: their names, sizes, and
+    /// where they were let go (top-left based, in the window).
+    var onFiles: (([URL], CGPoint) -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        registerForDraggedTypes([.fileURL])
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                                                         options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        guard !urls.isEmpty, let content = window?.contentView else { return false }
+        let location = sender.draggingLocation
+        onFiles?(urls, CGPoint(x: location.x, y: content.bounds.height - location.y))
+        return true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let width = bounds.width / CGFloat(Self.colors.count)
         for (index, color) in Self.colors.enumerated() {
@@ -397,6 +417,12 @@ final class Probe: NSObject, NSApplicationDelegate, NSTextViewDelegate {
         let root = NSView()
 
         let swatches = Swatches()
+        swatches.onFiles = { [weak self] urls, point in
+            let sizes = urls.map { (try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1 }
+            self?.write(["type": "filesDropped", "names": urls.map(\.lastPathComponent), "paths": urls.map(\.path),
+                         "sizes": sizes, "x": point.x, "y": point.y, "t": uptime()])
+            self?.lastLabel.stringValue = "filesDropped " + urls.map(\.lastPathComponent).joined(separator: ", ")
+        }
         let button = NSButton(title: "Click me", target: self, action: #selector(clicked))
         button.bezelStyle = .rounded
         let animate = NSButton(checkboxWithTitle: "Animate", target: self, action: #selector(toggleAnimation(_:)))

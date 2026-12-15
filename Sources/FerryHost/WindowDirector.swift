@@ -26,10 +26,6 @@ final class WindowDirector {
     private var overlayApps: Set<pid_t> = []
     /// Called off the main queue when `overlayApps` changes.
     var onOverlaysChanged: ((Set<pid_t>) -> Void)?
-    /// The app that was in front on the host before the first window was
-    /// pulled. Pulling a window brings its app forward; when the session ends
-    /// this one gets the keyboard back.
-    private var frontBefore: NSRunningApplication?
 
     /// What became of a pulled window that is no longer on the stage.
     private enum Absence {
@@ -38,6 +34,9 @@ final class WindowDirector {
         case minimized(checked: Double)
     }
     private var absent: [CGWindowID: Absence] = [:]
+    /// AX moves the origin and size separately. Between those writes a
+    /// window can be mostly outside the display for a capture frame.
+    private var placing: Set<CGWindowID> = []
     /// How each pulled window looked when it was last seen on the stage.
     private var lastSeen: [CGWindowID: StageWindow] = [:]
     private let absenceQueue = DispatchQueue(label: "ferry.absence", qos: .userInitiated)
@@ -112,6 +111,21 @@ final class WindowDirector {
         Bundle.main.bundleIdentifier ?? "com.whyeung.ferry.host",
     ]
 
+    /// The identifiers Ferry's apps start with here: the fixed one and,
+    /// for a build made under another, that of the Ferry this host lives in
+    /// (Ferry.app/Contents/Library/LoginItems/Ferry Host.app).
+    static let ownFamilies: [String] = {
+        let ferry = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let enclosing = ferry.pathExtension == "app" ? Bundle(url: ferry)?.bundleIdentifier : nil
+        return Array(Set([OwnApps.family, enclosing].compactMap { $0 })).sorted()
+    }()
+
+    /// Whether a process is one of Ferry's own apps (see `OwnApps`).
+    static func isOwnApp(_ pid: pid_t) -> Bool {
+        OwnApps.contains(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier, families: ownFamilies)
+    }
+
     private func appInfo(_ pid: pid_t) -> AppInfo {
         lock.lock(); defer { lock.unlock() }
         if let known = appNames[pid] { return known }
@@ -128,10 +142,12 @@ final class WindowDirector {
 
     /// Every window the user could pull: the standard windows of ordinary apps,
     /// on any desktop, minimized ones included.
-    static func catalog(stageBounds: CGRect?) -> (windows: [WindowInfo], icons: [AppIcon]) {
+    static func catalog(stageBounds: CGRect?, iconSide: Int = 64) -> (windows: [WindowInfo], icons: [AppIcon]) {
         var windows: [WindowInfo] = []
         var icons: [AppIcon] = []
         for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+            // Ferry's own windows are not for taking; `pull` refuses them too.
+            guard !OwnApps.contains(app.bundleIdentifier, families: ownFamilies) else { continue }
             let pid = app.processIdentifier
             var found = false
             for window in fetchable(of: pid) {
@@ -144,7 +160,7 @@ final class WindowDirector {
                     minimized: window.isMinimized))
                 found = true
             }
-            if found, let png = Self.iconPNG(app.icon, side: 64) {
+            if found, let png = Self.iconPNG(app.icon, side: iconSide) {
                 icons.append(AppIcon(pid: pid, png: png))
             }
         }
@@ -177,9 +193,10 @@ final class WindowDirector {
     // MARK: Pull and release
 
     enum PullError: Error, CustomStringConvertible {
-        case notFound, fullScreen, wouldNotMove
+        case notFound, fullScreen, wouldNotMove, ferrys
         var description: String {
             switch self {
+            case .ferrys: return "That window is Ferry's own."
             case .notFound: return "That window no longer exists."
             case .fullScreen: return "The window is in full screen on the host. Leave full screen there first."
             case .wouldNotMove: return "The window refused to move to the stage."
@@ -205,6 +222,12 @@ final class WindowDirector {
     /// began).
     func pull(_ id: CGWindowID, focus: Bool, frame wanted: CGRect? = nil, home homeFrame: CGRect? = nil) throws {
         guard let window = locate(id) else { throw PullError.notFound }
+        // Not listed, but a client may still name it (an older list, a
+        // made-up number): Ferry's own windows never go.
+        if Self.isOwnApp(window.pid) {
+            Log.info("windows: \(id) is Ferry's own; not pulled")
+            throw PullError.ferrys
+        }
         if window.isFullScreen { throw PullError.fullScreen }
         if let app = NSRunningApplication(processIdentifier: window.pid), app.isHidden {
             app.unhide()
@@ -220,8 +243,14 @@ final class WindowDirector {
         // appeared (see `before`): home is where it was before that.
         if let was = before[id] { frame = was.frame }
         if home[id] == nil { home[id] = (window.pid, homeFrame ?? frame) }
-        if focus, frontBefore == nil { frontBefore = NSWorkspace.shared.frontmostApplication }
+        arranged.insert(id)
+        absent[id] = nil
+        placing.insert(id)
         lock.unlock()
+        defer { lock.withLock { _ = placing.remove(id) } }
+        // Pulling a window brings its app forward; the app in front before
+        // the first gets the keyboard back once every stage is gone.
+        if focus { HostShared.host.noteFront() }
 
         let target: CGRect
         if let wanted {
@@ -236,7 +265,7 @@ final class WindowDirector {
         window.setFrame(target)
         if wanted != nil { keepOnStage(window) }
         if focus { window.focus() }
-        guard let now = window.frame, stage.bounds.contains(CGPoint(x: now.midX, y: now.midY)) else {
+        guard let now = confirmedFrame(of: window, id: id) else {
             throw PullError.wouldNotMove
         }
         let button = window.closeButton
@@ -246,11 +275,38 @@ final class WindowDirector {
         Log.info("windows: pulled \(id) (\(window.title)) from \(frame) to \(now)")
     }
 
+    /// AX can still report the old display while WindowServer is already
+    /// capturing the window on this stage. Only wait on the windows queue
+    /// when the first AX read didn't confirm the move.
+    private func confirmedFrame(of window: AXWindow, id: CGWindowID) -> CGRect? {
+        let bounds = stage.bounds
+        if let frame = window.frame, bounds.contains(CGPoint(x: frame.midX, y: frame.midY)) { return frame }
+        let deadline = uptime() + 0.4
+        while holds(id) {
+            if let live = ServerWindow.lookup(id), live.pid == window.pid, live.alpha > 0.01,
+               bounds.contains(CGPoint(x: live.bounds.midX, y: live.bounds.midY)) {
+                return live.bounds
+            }
+            guard uptime() < deadline else { break }
+            Thread.sleep(forTimeInterval: 0.025)
+        }
+        return nil
+    }
+
     /// Gives a window on the stage another rectangle (stage points). Returns
     /// the rectangle it took, which its app may have had a say in, or nil
     /// when the window is gone.
     func place(_ id: CGWindowID, frame: CGRect) -> CGRect? {
-        guard let window = locate(id) else { return nil }
+        guard let window = locate(id), isHere(window) else { return nil }
+        lock.lock()
+        placing.insert(id)
+        absent[id] = nil
+        lock.unlock()
+        defer {
+            lock.lock()
+            placing.remove(id)
+            lock.unlock()
+        }
         let target = global(frame)
         look(at: target)
         if window.frame != target { window.setFrame(target) }
@@ -286,18 +342,76 @@ final class WindowDirector {
     private func bringIntoView(_ id: CGWindowID, pid: pid_t) {
         lock.lock()
         let area = lookedAt
+        let fetched = home.filter { $0.value.pid == pid }
         lock.unlock()
         // It may have left the stage since it was seen there: sent back, or
         // moved away by its app.
-        guard let area, let window = AXWindow.find(pid: pid, windowID: id), let frame = window.frame,
+        guard fetched[id] == nil, let area, let window = AXWindow.find(pid: pid, windowID: id), let frame = window.frame,
               stage.bounds.contains(CGPoint(x: frame.midX, y: frame.midY)),
-              !area.contains(frame), window.subrole != (kAXSheetRole as String) else { return }
+              window.subrole != (kAXSheetRole as String), !holds(id) else { return }
+        // A document window that opens with nothing done on the client just
+        // before is a program's: an agent driving the browser opens one every
+        // few seconds. Over the fetched window it would hide it, and the
+        // client would draw back to show it. It goes to the Mac's own screen,
+        // where its app's other windows are.
+        lock.lock()
+        let sinceAction = uptime() - lastAction
+        lock.unlock()
+        if window.subrole == (kAXStandardWindowSubrole as String), sinceAction > Self.userTime {
+            sendOff(window, id: id, frame: frame, near: fetched.values.first?.frame)
+            return
+        }
+        guard !area.contains(frame) else { return }
+        // Mostly in sight already, or lying over a fetched window of its own
+        // app: a browser's address bar suggestions, a pop-up drawn as a
+        // window, a bubble. Its app put it there on purpose, and moving it
+        // tears it from what it belongs to; the app puts it back at once,
+        // and the picture jumps both ways.
+        let inSight = frame.intersection(area)
+        let mostlyInSight = !inSight.isNull && inSight.width * inSight.height >= frame.width * frame.height / 2
+        let overFetched = fetched.keys.contains { ServerWindow.lookup($0)?.bounds.intersects(frame) == true }
+        guard !mostlyInSight, !overFetched else {
+            Log.info("windows: \(id) (\(window.title)) opened at \(frame), \(overFetched ? "over its app's window" : "mostly in sight"); left there")
+            return
+        }
         // In the middle; when it is the larger one, corner on corner, so that
         // its title bar is the part in sight.
         let origin = CGPoint(x: frame.width <= area.width ? area.midX - frame.width / 2 : area.minX,
                              y: frame.height <= area.height ? area.midY - frame.height / 2 : area.minY)
         window.setPosition(CGPoint(x: origin.x.rounded(), y: origin.y.rounded()))
         Log.info("windows: \(id) (\(window.title)) opened at \(frame); moved into view at \(origin)")
+    }
+
+    /// How long after something done on the client a window that opens is
+    /// taken as its doing: a link that opens a window, a new document.
+    private static let userTime = 3.0
+    private var lastAction = -Double.infinity
+
+    /// The client pressed, tapped, typed or opened an app at `time`.
+    func acted(at time: Double) {
+        lock.lock()
+        lastAction = time
+        lock.unlock()
+    }
+
+    /// Moves a window that opened on the stage by itself to the Mac's main
+    /// screen: a step down and right of `near` (where its app's fetched
+    /// window lives there) when that is on the screen, else in the middle.
+    private func sendOff(_ window: AXWindow, id: CGWindowID, frame: CGRect, near: CGRect?) {
+        // Fetched in the meantime: then the stage is its place.
+        lock.lock()
+        let fetched = home[id] != nil
+        lock.unlock()
+        guard !fetched else { return }
+        let screen = CGDisplayBounds(CGMainDisplayID())
+        var origin = CGPoint(x: screen.midX - frame.width / 2, y: screen.midY - frame.height / 2)
+        if let near, screen.contains(CGPoint(x: near.minX + 22, y: near.minY + 22)) {
+            origin = CGPoint(x: near.minX + 22, y: near.minY + 22)
+        }
+        origin.x = max(screen.minX, min(origin.x, screen.maxX - min(frame.width, screen.width)))
+        origin.y = max(screen.minY + 25, min(origin.y, screen.maxY - min(frame.height, screen.height)))
+        window.setPosition(CGPoint(x: origin.x.rounded(), y: origin.y.rounded()))
+        Log.info("windows: \(id) (\(window.title)) opened at \(frame) with nothing done on the client; to the Mac's screen at \(origin)")
     }
 
     /// Puts a window back where it was before `pull`.
@@ -335,17 +449,58 @@ final class WindowDirector {
             guard !appInfo(window.pid).chrome, let ax = AXWindow.find(pid: window.pid, windowID: window.id) else { continue }
             ax.setPosition(CGPoint(x: main.minX + 40, y: main.minY + 60))
         }
-        lock.lock()
-        let front = frontBefore
-        frontBefore = nil
-        lock.unlock()
-        if let front, !front.isTerminated {
-            front.activate()
-        }
+    }
+
+    /// Where a window pulled here goes back to: its app and its frame there.
+    typealias Home = (pid: pid_t, frame: CGRect)
+
+    /// The windows pulled here and not home yet.
+    var held: Set<CGWindowID> {
+        lock.lock(); defer { lock.unlock() }
+        return Set(home.keys)
+    }
+
+    /// Another device's stage takes a window pulled here: it is forgotten
+    /// without being sent home, and where home is goes with it. Nil when
+    /// the window is not held here.
+    func surrender(_ id: CGWindowID) -> Home? {
+        lock.lock(); defer { lock.unlock() }
+        guard let saved = home.removeValue(forKey: id) else { return nil }
+        absent[id] = nil
+        lastSeen[id] = nil
+        closeButtons[id] = nil
+        // Not a stray of this stage to be sent home either.
+        before[id] = nil
+        // Still on this stage for a moment: not a window that opened here
+        // by itself, to be brought into view or sent off.
+        arranged.insert(id)
+        return saved
+    }
+
+    /// The other stage could not take the window after all: it is held
+    /// here again, going home to where it was going before.
+    func takeBack(_ id: CGWindowID, _ saved: Home) {
+        lock.lock(); defer { lock.unlock() }
+        home[id] = saved
     }
 
     func focus(_ id: CGWindowID) {
-        locate(id)?.focus()
+        guard let window = locate(id), isHere(window) else { return }
+        window.focus()
+    }
+
+    /// Whether a window is this stage's: pulled here, or on the stage. One
+    /// on another device's stage is left alone, whatever this device asks.
+    private func isHere(_ window: AXWindow) -> Bool {
+        if let id = window.windowID, holds(id) { return true }
+        guard let frame = window.frame else { return false }
+        return stage.bounds.contains(CGPoint(x: frame.midX, y: frame.midY))
+    }
+
+    /// Whether a window was pulled here and is not home yet.
+    func holds(_ id: CGWindowID) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return home[id] != nil
     }
 
     private func locate(_ id: CGWindowID) -> AXWindow? {
@@ -447,10 +602,14 @@ final class WindowDirector {
         }
         for (id, entry) in home where !present.contains(id) {
             guard let last = lastSeen[id] else { continue }
+            if placing.contains(id) {
+                result.append(last)
+                continue
+            }
             switch absent[id] {
             case nil:
                 absent[id] = .checking(since: now)
-                checkAbsence(id, pid: entry.pid)
+                checkAbsence(id, pid: entry.pid, since: now)
                 result.append(last)
             case .checking(let since):
                 if now - since < 0.6 {
@@ -462,7 +621,7 @@ final class WindowDirector {
                 minimized.append(id)
                 if now - checked > 1 {
                     absent[id] = .minimized(checked: now)
-                    checkAbsence(id, pid: entry.pid)
+                    checkAbsence(id, pid: entry.pid, since: now)
                 }
             }
         }
@@ -478,18 +637,22 @@ final class WindowDirector {
         closeButtons[id] = nil
     }
 
-    private func checkAbsence(_ id: CGWindowID, pid: pid_t) {
+    private func checkAbsence(_ id: CGWindowID, pid: pid_t, since: Double) {
         absenceQueue.async {
             let minimized = AXWindow.find(pid: pid, windowID: id)?.isMinimized ?? false
             self.lock.lock()
-            if self.absent[id] != nil {
-                if minimized {
-                    self.absent[id] = .minimized(checked: uptime())
-                } else {
-                    self.forget(id)
-                }
+            defer { self.lock.unlock() }
+            // Ignore a late answer for an earlier disappearance. A negative
+            // answer says only "not minimized". Let the 0.6 s grace expire
+            // before treating a missing window as closed.
+            switch self.absent[id] {
+            case .checking(since):
+                if minimized { self.absent[id] = .minimized(checked: uptime()) }
+            case .minimized(since):
+                if !minimized { self.forget(id) }
+            default:
+                break
             }
-            self.lock.unlock()
         }
     }
 }

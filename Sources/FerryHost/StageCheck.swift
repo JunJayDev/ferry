@@ -10,7 +10,9 @@ import ScreenCaptureKit
 /// can hand back the main display instead (see `Stage.create`), and nothing in
 /// the capture API says so; the only way to know is to look.
 final class StageCheck: NSObject, SCStreamOutput, SCStreamDelegate {
-    private static var current: StageCheck?
+    /// The checks under way: one per stage being built, and `--stage-test`
+    /// checks several stages at once.
+    private static var running: [ObjectIdentifier: StageCheck] = [:]
 
     private let stage: Stage
     private let completion: (Bool) -> Void
@@ -24,7 +26,7 @@ final class StageCheck: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Main queue in, main queue out.
     static func run(stage: Stage, completion: @escaping (Bool) -> Void) {
         let check = StageCheck(stage: stage, completion: completion)
-        current = check
+        running[ObjectIdentifier(check)] = check
         check.begin()
     }
 
@@ -161,7 +163,7 @@ final class StageCheck: NSObject, SCStreamOutput, SCStreamDelegate {
         stream = nil
         marker?.orderOut(nil)
         marker = nil
-        Self.current = nil
+        Self.running[ObjectIdentifier(self)] = nil
         completion(found)
     }
 }

@@ -9,7 +9,7 @@ public final class Encoder {
     private let width: Int
     private let height: Int
     private var lastFormat: VideoFormat?
-    private var frameIndex: Int64 = 0
+    private var expectedFPS: Int
 
     public struct Output {
         public var picture: Data
@@ -29,6 +29,7 @@ public final class Encoder {
     public init?(width: Int, height: Int, fps: Int, bitrate: Int) {
         self.width = width
         self.height = height
+        expectedFPS = fps
         let base: [CFString: Any] = [
             kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true,
         ]
@@ -67,7 +68,7 @@ public final class Encoder {
         set(kVTCompressionPropertyKey_ExpectedFrameRate, fps)
         set(kVTCompressionPropertyKey_AverageBitRate, bitrate)
         VTCompressionSessionPrepareToEncodeFrames(session)
-        Log.info("encoder: HEVC \(width)x\(height), \(bitrate / 1_000_000) Mbit/s, \(mode)")
+        Log.info("encoder: HEVC \(width)x\(height), \(bitrate / 1000) kbit/s, \(fps) fps, \(mode)")
     }
 
     deinit {
@@ -82,12 +83,21 @@ public final class Encoder {
         if result != noErr { Log.info("encoder: new bit rate not accepted (\(result))") }
     }
 
+    public func setFrameRate(_ fps: Int) {
+        guard fps != expectedFPS, fps > 0, let session else { return }
+        let result = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate,
+                                          value: fps as CFNumber)
+        expectedFPS = fps
+        if result != noErr { Log.info("encoder: new frame rate not accepted (\(result))") }
+    }
+
     /// Encodes one picture. `completion` runs on a VideoToolbox thread, in
     /// submission order.
     public func encode(_ pixelBuffer: CVPixelBuffer, forceKeyframe: Bool, completion: @escaping (Outcome) -> Void) {
         guard let session else { return completion(.failed) }
-        frameIndex += 1
-        let time = CMTime(value: frameIndex, timescale: 60)
+        // Rate control spends bits per unit of media time. Frames are irregular
+        // (including refresh passes), so count real submission time, not frames.
+        let time = CMClockGetTime(CMClockGetHostTimeClock())
         let properties: CFDictionary? = forceKeyframe
             ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
         let status = VTCompressionSessionEncodeFrame(

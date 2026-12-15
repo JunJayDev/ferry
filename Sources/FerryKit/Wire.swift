@@ -13,6 +13,11 @@ public enum Ferry {
     /// The first version that understands `HostMessage.microphone`.
     public static let microphoneVersion = 5
     public static let defaultPort: UInt16 = 7420
+    /// Session port for an unadvertised local mock. Its pairing port is the next port.
+    public static let localMockPort: UInt16 = 17420
+    /// How many devices a host serves at once, and how many Macs a device
+    /// is connected to at once.
+    public static let maxDevices = 4
 }
 
 /// What a frame on the wire carries. Every frame is
@@ -29,6 +34,8 @@ public enum FrameKind: UInt8 {
     /// remote apps' sound toward the client, the client's microphone toward
     /// the host.
     case audio = 4
+    /// `FileChunkHeader` followed by part of a dropped file, toward the host.
+    case file = 5
 }
 
 public enum WireError: Error {
@@ -38,11 +45,26 @@ public enum WireError: Error {
 }
 
 public enum FerrySecurity {
-    public static func loadSecret() throws -> Data {
-        let text = try String(contentsOf: FerryPaths.secret, encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.count >= 32, let data = text.data(using: .utf8) else { throw WireError.badSecret }
-        return data
+    /// The development secret: one key Scripts/deploy.sh puts on both of a
+    /// developer's Macs, so builds made there connect without pairing. It
+    /// tells no device from another (all hold the same key), so it exists
+    /// only in development builds: compiled in with `FERRY_DEV_SECRET`,
+    /// which Package.swift sets for macOS debug builds and Scripts/build.sh
+    /// for every build but a release's (`FERRY_UPDATES=1`, Scripts/package.sh).
+    /// Without it this is nil, and nothing (no argument, setting or file)
+    /// brings the key back: the code that reads it is not there. Every iOS
+    /// build is without it. Scripts/package.sh refuses binaries that carry
+    /// the log line below.
+    public static func developmentKey() -> PreSharedKey? {
+        #if FERRY_DEV_SECRET
+        guard let text = try? String(contentsOf: FerryPaths.secret, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              text.count >= 32, let secret = text.data(using: .utf8) else { return nil }
+        Log.info("security: the Scripts/deploy.sh secret is in use (FERRY_DEV_SECRET build)")
+        return .legacy(secret)
+        #else
+        return nil
+        #endif
     }
 
     /// A secret and the identity the client names it by.
@@ -55,7 +77,8 @@ public enum FerrySecurity {
             self.secret = secret
         }
 
-        /// The secret Scripts/deploy.sh puts on both Macs.
+        /// The development secret Scripts/deploy.sh puts on both Macs (see
+        /// `developmentKey`), under the one identity all its holders share.
         public static func legacy(_ secret: Data) -> PreSharedKey {
             PreSharedKey(identity: "ferry", secret: secret)
         }
@@ -181,7 +204,15 @@ public final class FerryConnection {
         onClosed?(error)
     }
 
-    public func send(_ kind: FrameKind, _ payload: Data) {
+    /// Whether the connection has failed or been cancelled.
+    public var isClosed: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return closed
+    }
+
+    /// `sent`, if given, is called on the connection queue once the frame has
+    /// gone to the network stack, or failed to.
+    public func send(_ kind: FrameKind, _ payload: Data, sent: (() -> Void)? = nil) {
         var frame = Data(capacity: payload.count + 5)
         var length = UInt32(payload.count).bigEndian
         withUnsafeBytes(of: &length) { frame.append(contentsOf: $0) }
@@ -190,6 +221,7 @@ public final class FerryConnection {
         let count = frame.count
         lock.lock(); queuedBytes += count; lock.unlock()
         nw.send(content: frame, completion: .contentProcessed { [weak self] _ in
+            sent?()
             guard let self else { return }
             self.lock.lock(); self.queuedBytes -= count; self.lock.unlock()
         })

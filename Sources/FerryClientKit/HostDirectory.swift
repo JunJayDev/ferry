@@ -16,6 +16,9 @@ public final class HostDirectory {
     public private(set) var searching = false
     /// The system does not let this app look on the local network.
     public private(set) var localNetworkDenied = false
+    /// Bonjour is waiting for the network or its browser failed.
+    public private(set) var browseUnavailable = false
+    private var retryBrowse: DispatchWorkItem?
     private var searchEnd: DispatchWorkItem?
 
     /// The hosts on another network that answer as Ferry Hosts: on a Mac,
@@ -186,13 +189,14 @@ public final class HostDirectory {
     /// `timeout`. For a device that knows a Mac under several names (at
     /// home, on Tailscale) and cannot know which one works where it is now.
     public func locate(id: String, among addresses: [String], timeout: TimeInterval = 3,
+                       pairingPort: (String) -> UInt16 = { _ in Ferry.pairingPort },
                        completion: @escaping (String?) -> Void) {
         var waiting = addresses.count
         var answered = false
         guard waiting > 0 else { return completion(nil) }
         var asking: [HostProbe] = []
         for address in addresses {
-            let probe = HostProbe(host: address)
+            let probe = HostProbe(host: address, port: pairingPort(address))
             asking.append(probe)
             probes.append(probe)
             probe.start(timeout: timeout) { [weak self] identity in
@@ -224,9 +228,18 @@ public final class HostDirectory {
     /// for the first `HostSearch.patience` seconds. Called again, it looks
     /// afresh.
     public func startBrowsing() {
+        startBrowsing(retriesRemaining: 2)
+    }
+
+    private func startBrowsing(retriesRemaining: Int) {
+        retryBrowse?.cancel()
+        retryBrowse = nil
         browser?.cancel()
         browser = nil
         searchEnd?.cancel()
+        found = []
+        localNetworkDenied = false
+        browseUnavailable = false
         searching = true
         let end = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -237,6 +250,7 @@ public final class HostDirectory {
         searchEnd = end
         #if os(macOS)
         if let fixture {
+            found = fixture.onThisNetwork
             localNetworkDenied = fixture.localNetworkDenied
             switch fixture.searching {
             case true?: break
@@ -248,10 +262,10 @@ public final class HostDirectory {
         }
         #endif
         DispatchQueue.main.asyncAfter(deadline: .now() + HostSearch.patience, execute: end)
-        onChange?()
         let browser = NWBrowser(for: .bonjourWithTXTRecord(type: Discovery.serviceType, domain: nil), using: .tcp)
-        browser.browseResultsChangedHandler = { [weak self] results, _ in
-            guard let self else { return }
+        browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
+            guard let self, let browser, self.browser === browser,
+                  !self.localNetworkDenied, !self.browseUnavailable else { return }
             // One entry per Mac however many interfaces it is seen on, and
             // not the host on this Mac.
             var seen: Set<String> = [identity.id]
@@ -267,36 +281,64 @@ public final class HostDirectory {
             found = hosts
             onChange?()
         }
-        browser.stateUpdateHandler = { [weak self] state in
+        browser.stateUpdateHandler = { [weak self, weak browser] state in
+            guard let self, let browser, self.browser === browser else { return }
             Log.info("browser: \(state)")
-            guard let self else { return }
-            // The answer to "may this app use the local network?" is no.
-            let denied: Bool
             switch state {
             case .waiting(let error), .failed(let error):
-                denied = error == .dns(DNSServiceErrorType(kDNSServiceErr_PolicyDenied))
+                self.searchEnd?.cancel()
+                self.searching = false
+                self.found = []
+                self.localNetworkDenied = error == .dns(DNSServiceErrorType(kDNSServiceErr_PolicyDenied))
+                self.browseUnavailable = !self.localNetworkDenied
+                // A waiting browser can recover itself. A failed browser is terminal.
+                if let delay = Self.retryDelay(for: state, remaining: retriesRemaining) {
+                    let retry = DispatchWorkItem { [weak self, weak browser] in
+                        guard let self, let browser, self.browser === browser else { return }
+                        self.startBrowsing(retriesRemaining: retriesRemaining - 1)
+                    }
+                    self.retryBrowse = retry
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: retry)
+                }
+            case .ready:
+                if self.localNetworkDenied || self.browseUnavailable {
+                    self.searching = true
+                    let end = DispatchWorkItem { [weak self, weak browser] in
+                        guard let self, let browser, self.browser === browser else { return }
+                        self.searching = false
+                        self.onChange?()
+                    }
+                    self.searchEnd = end
+                    DispatchQueue.main.asyncAfter(deadline: .now() + HostSearch.patience, execute: end)
+                }
+                self.localNetworkDenied = false
+                self.browseUnavailable = false
             default:
-                denied = false
+                return
             }
-            if denied != self.localNetworkDenied {
-                self.localNetworkDenied = denied
-                self.onChange?()
-            }
+            self.onChange?()
         }
-        browser.start(queue: .main)
         self.browser = browser
+        browser.start(queue: .main)
+        onChange?()
+    }
+
+    static func retryDelay(for state: NWBrowser.State, remaining: Int) -> TimeInterval? {
+        guard remaining > 0, case .failed(let error) = state,
+              error == .dns(DNSServiceErrorType(kDNSServiceErr_DefunctConnection)) else { return nil }
+        return remaining == 2 ? 1 : 4
     }
 
     public var pairedIDs: Set<String> { Set(store.all().map(\.id)) }
 
-    /// What this Mac proves itself with to the host at `address`: their
-    /// pairing key, else the Scripts/deploy.sh secret. Nil means pair first.
+    /// What this device proves itself with to the host at `address`: their
+    /// pairing key, else, in a development build, the Scripts/deploy.sh
+    /// secret. Nil means pair first.
     public func key(for address: String) -> FerrySecurity.PreSharedKey? {
         if let id = hostID(for: address), let device = store.device(id: id) {
             return FerrySecurity.PreSharedKey(identity: identity.id, secret: device.key)
         }
-        if let secret = try? FerrySecurity.loadSecret() { return .legacy(secret) }
-        return nil
+        return FerrySecurity.developmentKey()
     }
 
     /// Which Mac answers at `address`, so a typed address finds its pairing too.

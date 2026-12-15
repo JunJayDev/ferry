@@ -1,12 +1,24 @@
 import AppKit
 import FerryKit
 
+/// One remote app: the Mac it runs on (`MacLink.id`) and its process
+/// there. Two Macs may each have a process of the same number.
+struct TileKey: Hashable {
+    var mac: Int
+    var pid: Int32
+}
+
 /// A remote app that has a window here, as the Dock should show it.
 struct RemoteApp: Equatable {
+    /// The Mac it runs on (`MacLink.id`), and that Mac's name.
+    var mac: Int
+    var macName: String
     var pid: Int32
     var name: String
     /// Its ordinary windows here, front to back; those in the Dock last.
     var windows: [Window]
+
+    var key: TileKey { TileKey(mac: mac, pid: pid) }
 
     struct Window: Equatable {
         var id: UInt32
@@ -24,13 +36,13 @@ struct RemoteApp: Equatable {
 /// Ferry's: a tile only passes on what is done to it.
 final class DockTiles {
     /// A click on a tile, or ⌘-Tab to it.
-    var onActivate: ((Int32) -> Void)?
-    /// A window chosen in a tile's Dock menu.
-    var onWindow: ((UInt32) -> Void)?
+    var onActivate: ((TileKey) -> Void)?
+    /// A window chosen in a tile's Dock menu: the app's, and the window's number.
+    var onWindow: ((TileKey, UInt32) -> Void)?
     /// "Send back" or Quit in a tile's Dock menu.
-    var onSendBack: ((Int32) -> Void)?
+    var onSendBack: ((TileKey) -> Void)?
     /// A tile wants its app's icon in a size fit for the Dock.
-    var onNeedIcon: ((Int32) -> Void)?
+    var onNeedIcon: ((TileKey) -> Void)?
 
     /// Whether remote apps get icons of their own. On until turned off.
     static var enabled: Bool {
@@ -42,7 +54,7 @@ final class DockTiles {
     /// shows at its largest on a Retina screen.
     static let iconSide = 256
 
-    private var tiles: [Int32: Tile] = [:]
+    private var tiles: [TileKey: Tile] = [:]
     private var apps: [RemoteApp] = []
 
     private static var helper: URL? {
@@ -70,29 +82,37 @@ final class DockTiles {
         }
     }
 
-    /// The apps that have windows here now. `icons`: what is known of their
-    /// icons so far (the small ones of the window list).
-    func show(_ apps: [RemoteApp], icons: [Int32: NSImage]) {
+    /// The apps of every Mac that have windows here now. `icons`: what is
+    /// known of their icons so far (the small ones of the window list).
+    func show(_ apps: [RemoteApp], icons: [TileKey: NSImage]) {
         let wanted = Self.enabled ? apps : []
         guard wanted != self.apps else { return }
         self.apps = wanted
-        for (pid, tile) in tiles where !wanted.contains(where: { $0.pid == pid }) {
+        for (key, tile) in tiles where !wanted.contains(where: { $0.key == key }) {
             tile.close()
-            tiles[pid] = nil
+            tiles[key] = nil
         }
         for app in wanted {
-            if let tile = tiles[app.pid] {
+            if let tile = tiles[app.key] {
                 tile.update(app)
-            } else if let tile = Tile(app: app, icon: icons[app.pid], owner: self) {
-                tiles[app.pid] = tile
-                onNeedIcon?(app.pid)
+            } else if let tile = Tile(app: app, name: Self.name(of: app, among: wanted), icon: icons[app.key], owner: self) {
+                tiles[app.key] = tile
+                onNeedIcon?(app.key)
             }
         }
     }
 
+    /// The tile's name: the app's, and the Mac's too when an app of that
+    /// name from another Mac is here as well, so the two can be told apart.
+    private static func name(of app: RemoteApp, among apps: [RemoteApp]) -> String {
+        let name = app.name.isEmpty ? "App" : app.name
+        guard apps.contains(where: { $0.mac != app.mac && $0.name == app.name }), !app.macName.isEmpty else { return name }
+        return L("\(name)（\(app.macName)）", "\(name) (\(app.macName))")
+    }
+
     /// The host sent an app's icon.
-    func setIcon(_ png: Data, for pid: Int32) {
-        tiles[pid]?.setIcon(png)
+    func setIcon(_ png: Data, for key: TileKey) {
+        tiles[key]?.setIcon(png)
     }
 
     func removeAll() {
@@ -109,18 +129,21 @@ final class DockTiles {
 
     /// For tests: the tiles as they are.
     var summary: [[String: Any]] {
-        tiles.values.sorted { $0.app.pid < $1.app.pid }.map {
-            ["pid": $0.app.pid, "name": $0.app.name, "running": $0.isRunning, "process": $0.processID,
+        tiles.values.sorted { ($0.app.mac, $0.app.pid) < ($1.app.mac, $1.app.pid) }.map {
+            ["mac": $0.app.mac, "macName": $0.app.macName, "pid": $0.app.pid, "name": $0.app.name,
+             "tileName": $0.name, "running": $0.isRunning, "process": $0.processID,
              "bundle": $0.bundle.path, "iconPixels": $0.iconPixels, "windows": $0.app.windows.map(\.title)]
         }
     }
 
     /// For tests: what a click on an app's tile does.
-    func click(pid: Int32) { onActivate?(pid) }
+    func click(_ key: TileKey) { onActivate?(key) }
 
     /// One tile: its bundle on disk and its process.
     private final class Tile {
         private(set) var app: RemoteApp
+        /// What the Dock calls it.
+        let name: String
         let bundle: URL
         private let process = Process()
         private let input = Pipe()
@@ -130,18 +153,18 @@ final class DockTiles {
         var isRunning: Bool { process.isRunning }
         var processID: Int32 { process.processIdentifier }
 
-        init?(app: RemoteApp, icon: NSImage?, owner: DockTiles) {
+        init?(app: RemoteApp, name: String, icon: NSImage?, owner: DockTiles) {
             guard let helper = DockTiles.helper else {
                 Log.error("dock: FerryDockTile is missing from Ferry's bundle; no Dock icon for \(app.name)")
                 return nil
             }
             self.app = app
+            self.name = name
             self.owner = owner
-            // A file name of its own per app: two apps of one name on the
-            // other Mac are two tiles here.
-            let name = app.name.isEmpty ? "App" : app.name
+            // A folder of its own per Mac and app: two apps of one name, on
+            // one Mac or on two, are two tiles here.
             let file = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-            bundle = DockTiles.folder.appendingPathComponent("\(app.pid)/\(file).app")
+            bundle = DockTiles.folder.appendingPathComponent("\(app.mac)-\(app.pid)/\(file).app")
             let executable = bundle.appendingPathComponent("Contents/MacOS/FerryDockTile")
             let manager = FileManager.default
             do {
@@ -151,7 +174,7 @@ final class DockTiles {
                                             withIntermediateDirectories: true)
                 try manager.copyItem(at: helper, to: executable)
                 let info: [String: Any] = [
-                    "CFBundleIdentifier": "\(Bundle.main.bundleIdentifier ?? "com.whyeung.ferry").tile.\(app.pid)",
+                    "CFBundleIdentifier": "\(Bundle.main.bundleIdentifier ?? "com.whyeung.ferry").tile.\(app.mac).\(app.pid)",
                     "CFBundleName": name,
                     "CFBundleDisplayName": name,
                     "CFBundleExecutable": "FerryDockTile",
@@ -201,7 +224,7 @@ final class DockTiles {
                 Log.error("dock: could not start the tile for \(app.name): \(error)")
                 return nil
             }
-            Log.info("dock: tile for \(app.name) (\(app.pid)), process \(process.processIdentifier)")
+            Log.info("dock: tile for \(app.name) (\(app.pid) on \(app.macName)), process \(process.processIdentifier)")
             sendIcon()
             sendWindows()
         }
@@ -236,9 +259,9 @@ final class DockTiles {
 
         private func receive(_ message: [String: Any]) {
             switch message["event"] as? String {
-            case "activate": owner?.onActivate?(app.pid)
-            case "window": if let id = message["id"] as? Int { owner?.onWindow?(UInt32(id)) }
-            case "sendBack": owner?.onSendBack?(app.pid)
+            case "activate": owner?.onActivate?(app.key)
+            case "window": if let id = message["id"] as? Int { owner?.onWindow?(app.key, UInt32(id)) }
+            case "sendBack": owner?.onSendBack?(app.key)
             default: break
             }
         }

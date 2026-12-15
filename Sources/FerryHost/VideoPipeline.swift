@@ -31,6 +31,7 @@ final class VideoPipeline {
     private var inFlight = 0
     private var seq: UInt32 = 0
     private var wantKeyframe = true
+    private var firstPicturePending = true
     private var sentLayout: StageLayout?
     private var lastSubmit = 0.0
     private var lastLayoutCheck = 0.0
@@ -93,7 +94,8 @@ final class VideoPipeline {
         self.director = director
         self.connection = connection
         self.fps = fps
-        self.rate = RateControl(ceiling: bitrate, floor: 1_500_000, now: uptime())
+        self.rate = RateControl(ceiling: bitrate, floor: 1_500_000, now: uptime(),
+                                overTunnel: TailscaleAddress.contains(connection.nw.endpoint))
         self.topRate = bitrate
         self.policy = RegionPolicy(stageWidth: stage.pixelWidth, stageHeight: stage.pixelHeight)
     }
@@ -138,6 +140,7 @@ final class VideoPipeline {
     }
 
     func stop() {
+        EncoderShare.shared.forget(self)
         queue.async {
             self.timer?.cancel()
             self.timer = nil
@@ -173,10 +176,12 @@ final class VideoPipeline {
         }
     }
 
-    /// Pictures a second at most just now: the client's cap, and the rate
-    /// control's at a low bit rate.
+    /// Pictures a second at most just now: the client's cap, the rate
+    /// control's at a low bit rate, and this device's share of the encoder
+    /// while other devices' pictures are being sent too.
     private var frameRateLimit: Int? {
-        [limits.frameRate, rate.frameRateLimit].compactMap { $0 }.min()
+        [limits.frameRate, rate.frameRateLimit, EncoderShare.shared.frameRateCap(for: self, now: uptime())]
+            .compactMap { $0 }.min()
     }
 
     private func startTimer() {
@@ -219,7 +224,9 @@ final class VideoPipeline {
         // the lowest rate every time.
         let waiting = pending
         let backedUp = waiting > rate.backlogLimit / 2 && Double(waiting) > Double(pendingBefore) * 0.9
-        let late = now - clientDelayAt < 2.5 && clientDelay - shortestDelay > Self.lateness
+        // Consume each client sample once. A single spike can otherwise
+        // cause repeated cuts, even after motion has stopped.
+        let late = clientDelayAt > rateChecked && clientDelay - shortestDelay > Self.lateness
             && clientDelay > clientDelayBefore - 0.02
         let congested = backedUp || late
         // What the link took: what was handed over, less what piled up.
@@ -228,7 +235,8 @@ final class VideoPipeline {
         pendingBefore = waiting
         clientDelayBefore = clientDelay
         let before = rate.target
-        let target = rate.update(congested: congested, delivered: Int(delivery), now: now)
+        let target = rate.update(congested: congested,
+                                 delivered: !congested && bytesSinceCheck == 0 ? 0 : Int(delivery), now: now)
         rateChecked = now
         bytesSinceCheck = 0
         stalledSinceCheck = 0
@@ -244,7 +252,8 @@ final class VideoPipeline {
         checkRate(now)
         if dirty {
             pump()
-        } else if let latest, inFlight == 0, refinesLeft > 0, now - lastSubmit > 0.12 {
+        } else if let latest, inFlight == 0, refinesLeft > 0, now - lastSubmit > 0.12,
+                  pending < rate.backlogLimit {
             refinesLeft -= 1
             stats.refined += 1
             submit(latest, refining: true)
@@ -316,7 +325,7 @@ final class VideoPipeline {
         if let limit = frameRateLimit, uptime() - lastSubmit < 1 / Double(limit) - 0.002 { return }
         // Never queue pictures faster than the link carries them: skipping
         // here costs frame rate, queueing would cost delay.
-        guard pending < rate.backlogLimit else {
+        guard rate.canSubmit(pending: pending, awaitingFirstPicture: firstPicturePending) else {
             stats.stalled += 1
             stalledSinceCheck += 1
             return
@@ -351,10 +360,13 @@ final class VideoPipeline {
         // An empty stage has nothing worth a picture.
         guard let box = bounds(of: picture.layout.windows) else { return }
         let region = policy.region(around: box, now: uptime())
+        let expectedFPS = max(1, min(fps, frameRateLimit ?? fps))
         if encoder == nil || encoderSize != (region.width, region.height) {
             encoder?.finish()
-            encoder = Encoder(width: region.width, height: region.height, fps: fps, bitrate: rate.target)
+            encoder = Encoder(width: region.width, height: region.height, fps: expectedFPS, bitrate: rate.target)
             encoderSize = (region.width, region.height)
+        } else {
+            encoder?.setFrameRate(expectedFPS)
         }
         guard let encoder, let cropped = cropper.crop(picture.buffer, to: region) else { return }
 
@@ -363,6 +375,7 @@ final class VideoPipeline {
         inFlight += 1
         let started = uptime()
         lastSubmit = started
+        EncoderShare.shared.sent(by: self, at: started)
         // The client measures how late pictures are from this time, and the
         // rate control reads lateness as a link that is not keeping up. A
         // further pass over a picture that stands still is not late by the
@@ -376,6 +389,10 @@ final class VideoPipeline {
                 self.inFlight -= 1
                 switch outcome {
                 case .picture(let output):
+                    if self.firstPicturePending {
+                        self.firstPicturePending = false
+                        Log.info("video: first picture \(output.picture.count) bytes, \(self.pending) bytes ahead")
+                    }
                     if let format = output.format {
                         self.send(.videoFormat, format.encoded())
                     }

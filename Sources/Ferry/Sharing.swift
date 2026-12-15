@@ -135,13 +135,21 @@ enum Sharing {
         }
     }
 
-    /// Whether Ferry Host has both of its permissions, as it last wrote into
-    /// host-status.json; nil while it has not said.
-    static var hostReady: Bool? {
+    /// A previous run can leave its status file behind. Only the running helper
+    /// can confirm that its permissions and both sockets are ready.
+    static var hostIssue: String? {
         guard let data = try? Data(contentsOf: FerryPaths.support.appendingPathComponent("host-status.json")),
               let status = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let screen = status["screenRecording"] as? Bool, let access = status["accessibility"] as? Bool else { return nil }
-        return screen && access
+              let pid = status["pid"] as? Int32, running().contains(where: { $0.processIdentifier == pid && isOurs($0) }),
+              let session = (status["sessionListener"] as? String).flatMap(ListeningState.init(rawValue:)),
+              let pairing = (status["pairingListener"] as? String).flatMap(ListeningState.init(rawValue:)) else {
+            return L("正在等待 Ferry Host 确认共享状态。", "Waiting for Ferry Host to report its sharing status.")
+        }
+        if let issue = SharingListeners(session: session, pairing: pairing).statusMessage { return issue }
+        guard status["screenRecording"] as? Bool == true, status["accessibility"] as? Bool == true else {
+            return L("Ferry Host 需要屏幕录制和辅助功能权限才能共享窗口。", "Ferry Host needs Screen Recording and Accessibility permissions to share windows.")
+        }
+        return nil
     }
 
     /// The name of the notice that asks Ferry Host for its setup window

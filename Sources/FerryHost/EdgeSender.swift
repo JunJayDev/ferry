@@ -344,9 +344,11 @@ final class EdgeSender {
                   info[kCGWindowLayer as String] as? Int == 0,
                   (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.01,
                   frame.width > 120 || frame.height > 40,
-                  info[kCGWindowOwnerPID as String] as? pid_t != me,
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != me,
                   let id = info[kCGWindowNumber as String] as? UInt32 else { continue }
-            return (id, frame)
+            // Ferry's own windows are not handed over (`WindowDirector.pull`
+            // would refuse them).
+            return WindowDirector.isOwnApp(pid) ? nil : (id, frame)
         }
         return nil
     }

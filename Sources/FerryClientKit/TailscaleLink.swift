@@ -1,4 +1,5 @@
 import Foundation
+import FerryKit
 
 /// Whether this device is on a Tailscale network right now, told from its
 /// network interfaces. An iPhone or iPad cannot ask Tailscale itself: there
@@ -46,12 +47,12 @@ public enum TailscaleLink {
     /// 100.64.0.0/10, the range carriers use for shared addresses and that
     /// Tailscale takes its addresses from.
     static func isTailscale(ipv4 bytes: [UInt8]) -> Bool {
-        bytes.count == 4 && bytes[0] == 100 && bytes[1] & 0xC0 == 64
+        TailscaleAddress.matches(ipv4: bytes)
     }
 
     /// fd7a:115c:a1e0::/48, Tailscale's own.
     static func isTailscale(ipv6 bytes: [UInt8]) -> Bool {
-        bytes.count == 16 && Array(bytes.prefix(6)) == [0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0]
+        TailscaleAddress.matches(ipv6: bytes)
     }
 
     /// Whether `address` is one Tailscale gave out: a name under its domain,

@@ -29,9 +29,15 @@ final class CursorStore {
 }
 
 /// Keeps one local window per window on the host's stage, in the same place,
-/// order and size, each showing its cut of the stage picture.
+/// order and size, each showing its cut of the stage picture. One per Mac
+/// with a stage for this Mac: what it does with the keyboard, the menus,
+/// the clipboard and the input source it does only while one of its own
+/// windows has the keyboard.
 final class MirrorManager {
     private let session: RemoteSession
+    /// The Mac (`MacLink.id`) and its name.
+    let mac: Int
+    let macName: String
     let cursors = CursorStore()
     let mapping: StageMapping
     private let stageSize: CGSize
@@ -39,6 +45,8 @@ final class MirrorManager {
     private var windows: [UInt32: MirrorWindow] = [:]
     /// Windows to put in front of every app when they appear.
     var comeForward: Set<UInt32> = []
+    /// Something to tell about files dropped on a window.
+    var onDropNotice: ((String) -> Void)?
     /// The layout on screen now, front to back.
     private(set) var layout: [StageWindow] = []
     /// Windows minimized on the host; their local windows sit in the Dock.
@@ -131,8 +139,10 @@ final class MirrorManager {
     /// The app whose menus are showing.
     private var menuPID: Int32?
 
-    init(session: RemoteSession, stage: StageInfo, screen: NSScreen) {
+    init(session: RemoteSession, stage: StageInfo, screen: NSScreen, mac: Int, macName: String) {
         self.session = session
+        self.mac = mac
+        self.macName = macName
         self.stageSize = CGSize(width: stage.width, height: stage.height)
         self.scale = stage.scale
         self.mapping = StageMapping(localVisible: screen.visibleFrame, stageVisible: stage.visible.cgRect)
@@ -143,7 +153,7 @@ final class MirrorManager {
         keyObservers.append(NotificationCenter.default.addObserver(
             forName: NSWindow.didDeminiaturizeNotification, object: nil, queue: .main
         ) { [weak self] note in
-            if let window = note.object as? MirrorWindow { self?.windowLeftDock(window) }
+            if let window = note.object as? MirrorWindow, self?.owns(window) == true { self?.windowLeftDock(window) }
         })
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
                      NSApplication.didResignActiveNotification] {
@@ -168,10 +178,17 @@ final class MirrorManager {
         keyboardTimer?.invalidate()
     }
 
+    /// Whether `window` is one of this Mac's windows here. Another Mac's may
+    /// carry the same number.
+    func owns(_ window: NSWindow?) -> Bool {
+        guard let window = window as? MirrorWindow else { return false }
+        return windows[window.remoteID] === window
+    }
+
     /// The remote app's menus replace Ferry's while one of its windows has
     /// the keyboard, and only then.
     private func keyWindowChanged() {
-        if NSApp.isActive, NSApp.keyWindow is MirrorWindow {
+        if NSApp.isActive, owns(NSApp.keyWindow) {
             menus.activate()
         } else {
             releaseKeys()
@@ -183,7 +200,7 @@ final class MirrorManager {
     /// The fetched window the bar belongs to: the one with the keyboard.
     private func handleOwner() -> MirrorWindow? {
         if let pinned = handlePinned { return windows[pinned] }
-        guard NSApp.isActive, let key = NSApp.keyWindow as? MirrorWindow else { return nil }
+        guard NSApp.isActive, let key = NSApp.keyWindow as? MirrorWindow, owns(key) else { return nil }
         return fetchedWindow(for: key)
     }
 
@@ -192,7 +209,7 @@ final class MirrorManager {
     /// a window's three buttons in are windows of their own on the host, and
     /// so here, but to the user they are part of the window they came with.
     func fetchedWindow(for window: MirrorWindow) -> MirrorWindow? {
-        guard windows[window.remoteID] != nil else { return nil }
+        guard owns(window) else { return nil }
         if window.info.pulled == true { return window }
         return layout.first { $0.pid == window.info.pid && $0.pulled == true }.flatMap { windows[$0.id] }
     }
@@ -241,7 +258,7 @@ final class MirrorManager {
         func add(_ info: StageWindow) {
             guard info.layer == 0 else { return }
             let index = found.firstIndex { $0.pid == info.pid } ?? {
-                found.append(RemoteApp(pid: info.pid, name: info.app, windows: []))
+                found.append(RemoteApp(mac: mac, macName: macName, pid: info.pid, name: info.app, windows: []))
                 return found.count - 1
             }()
             // A fetched window, or one with a name: not the small nameless
@@ -476,8 +493,9 @@ final class MirrorManager {
             frontID = front.remoteID
             // A window the host brought forward (newly pulled, newly opened, or
             // raised by its app) comes forward here too — but only while the
-            // user is working in Ferry, never over another app.
-            if NSApp.isActive, created.contains(front) || NSApp.keyWindow is MirrorWindow || NSApp.keyWindow == nil {
+            // user is working in Ferry, never over another app, and never
+            // over a window of another Mac that has the keyboard.
+            if NSApp.isActive, created.contains(front) || owns(NSApp.keyWindow) || NSApp.keyWindow == nil {
                 front.makeKeyAndOrderFront(nil)
             }
         } else if normal.isEmpty {
@@ -788,11 +806,11 @@ final class MirrorManager {
             guard let self else { return event }
             switch event.type {
             case .keyDown, .keyUp, .flagsChanged:
-                guard NSApp.keyWindow is MirrorWindow else { return event }
+                guard self.owns(NSApp.keyWindow) else { return event }
                 self.forwardKey(event)
                 return nil
             default:
-                guard event.window is MirrorWindow else { return event }
+                guard self.owns(event.window) else { return event }
                 self.forwardRaw(event)
                 return nil
             }
@@ -800,9 +818,10 @@ final class MirrorManager {
     }
 
     /// Sends the clipboard and the input source to the host if they changed,
-    /// but only while a mirrored window has the keyboard.
+    /// but only while one of this Mac's windows has the keyboard: they go to
+    /// the Mac of the window in front.
     private func syncKeyboardState() {
-        guard NSApp.isActive, NSApp.keyWindow is MirrorWindow else { return }
+        guard NSApp.isActive, owns(NSApp.keyWindow) else { return }
         let count = Clipboard.changeCount
         if count != clipboardSent {
             clipboardSent = count
@@ -840,6 +859,26 @@ final class MirrorManager {
         }
     }
 
+    /// Another device fetched this window from the host: it goes from here
+    /// at once, without waiting for the next layout to leave it out.
+    func letGo(of id: UInt32) {
+        guard let window = windows[id] else { return }
+        window.releaseFloating()
+        window.parent?.removeChildWindow(window)
+        window.orderOut(nil)
+        windows[id] = nil
+        layout.removeAll { $0.id == id }
+        minimized.remove(id)
+        if frontID == id { frontID = nil }
+        if drag?.id == id { drag = nil }
+        handle.follow(handleOwner())
+        reportApps()
+        if windows.isEmpty, hadWindows {
+            hadWindows = false
+            onEmpty?()
+        }
+    }
+
     // MARK: Inspection (for tests and debugging)
 
     func window(id: UInt32) -> MirrorWindow? { windows[id] }
@@ -869,7 +908,7 @@ final class MirrorManager {
 
     var cursorImages: [UInt32: NSImage] { cursors.images }
     var minimizedDescription: [[String: Any]] {
-        minimized.sorted().map { ["id": $0, "inDock": windows[$0]?.isMiniaturized ?? false] }
+        minimized.sorted().map { ["mac": macName, "id": $0, "inDock": windows[$0]?.isMiniaturized ?? false] }
     }
 
     var cursorDescription: [String: Any] {
@@ -887,6 +926,7 @@ final class MirrorManager {
         layout.map { info in
             let window = windows[info.id]
             return [
+                "mac": macName, "macID": mac,
                 "id": info.id, "app": info.app, "title": info.title, "layer": info.layer,
                 "stageFrame": [info.frame.x, info.frame.y, info.frame.width, info.frame.height],
                 "localFrame": window.map { [$0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] } ?? [],
@@ -897,6 +937,97 @@ final class MirrorManager {
                 "pulled": info.pulled ?? false,
                 "closeButton": info.closeButton.map { [$0.x, $0.y, $0.width, $0.height] } ?? [],
             ]
+        }
+    }
+}
+
+// MARK: - Dropped files
+
+extension MirrorManager {
+    /// What a drag of files over a fetched window may do: copy them to the
+    /// host, for a host that takes files.
+    func dropOperation(_ info: NSDraggingInfo) -> NSDragOperation {
+        guard session.takesFiles else { return [] }
+        let pasteboard = info.draggingPasteboard
+        let files = pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        let promised = pasteboard.canReadObject(forClasses: [NSFilePromiseReceiver.self], options: nil)
+        return files || promised ? .copy : []
+    }
+
+    /// Sends the files let go on a fetched window to the host, to be dropped
+    /// on the same spot there. Files an app only promises (Photos, Mail) are
+    /// written to a folder of Ferry's first.
+    func performDrop(_ info: NSDraggingInfo) -> Bool {
+        guard session.takesFiles, let window = info.draggingDestinationWindow else { return false }
+        let point = mapping.stage(fromLocal: window.convertPoint(toScreen: info.draggingLocation))
+        let pasteboard = info.draggingPasteboard
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if !urls.isEmpty {
+            let files = urls.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+            guard !files.isEmpty else {
+                onDropNotice?(DropCopy.folders)
+                return false
+            }
+            sendFiles(files, at: point)
+            return true
+        }
+        let promises = pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil) as? [NSFilePromiseReceiver] ?? []
+        guard !promises.isEmpty,
+              let folder = try? FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                       appropriateFor: FileManager.default.temporaryDirectory, create: true)
+        else { return false }
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var received: [URL] = []
+        for promise in promises {
+            group.enter()
+            promise.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: Self.promiseQueue) { url, error in
+                if error == nil {
+                    lock.lock(); received.append(url); lock.unlock()
+                }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) { [weak self] in
+            let files = received.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+            guard let self, !files.isEmpty else {
+                self?.onDropNotice?(received.isEmpty ? DropCopy.failed : DropCopy.folders)
+                return
+            }
+            self.sendFiles(files, at: point) { try? FileManager.default.removeItem(at: folder) }
+        }
+        return true
+    }
+
+    private static let promiseQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    /// While they go, Finder shows how far on each file's icon.
+    private func sendFiles(_ files: [URL], at point: CGPoint, done: @escaping () -> Void = {}) {
+        let progresses = files.map { url -> Progress in
+            let progress = Progress(totalUnitCount: 1000)
+            progress.kind = .file
+            progress.fileOperationKind = .uploading
+            progress.fileURL = url
+            progress.isCancellable = false
+            progress.publish()
+            return progress
+        }
+        let id = session.sendFiles(files.map { RemoteSession.OutgoingFile(url: $0) }, at: point, progress: { share in
+            for progress in progresses { progress.completedUnitCount = Int64(share * 1000) }
+        }, sent: { [weak self] ok in
+            for progress in progresses { progress.unpublish() }
+            if !ok { self?.onDropNotice?(DropCopy.failed) }
+            done()
+        })
+        if id == nil {
+            for progress in progresses { progress.unpublish() }
+            let total = files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+            onDropNotice?(total > FileDrop.limit || files.count > FileDrop.maxFiles ? DropCopy.tooLarge : DropCopy.failed)
+            done()
         }
     }
 }

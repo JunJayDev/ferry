@@ -89,8 +89,11 @@ final class PointerGuard {
                         point.x, point.y, back.x, back.y))
     }
 
-    private var ferryIDs: Set<CGDirectDisplayID> { Set(stage.displayIDs) }
-    private var ferryDisplays: [CGRect] { stage.displayIDs.map(CGDisplayBounds) }
+    /// Every stage and decoy, also those of other devices' sessions: a
+    /// pointer put on any of them is gone from sight, and none of them is
+    /// where to put it back.
+    private var ferryIDs: Set<CGDirectDisplayID> { Stage.ferryDisplays().union(stage.displayIDs) }
+    private var ferryDisplays: [CGRect] { ferryIDs.map(CGDisplayBounds) }
 
     /// The point of this Mac's own displays nearest to `point`.
     static func nearest(to point: CGPoint, outside: Set<CGDirectDisplayID>) -> CGPoint? {
