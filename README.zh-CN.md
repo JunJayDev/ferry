@@ -2,23 +2,23 @@
 
 <div align="center">
 
-<img src=".github/assets/icon.png" width="128" height="128" alt="Ferry">
+<img src=".github/assets/icon.png" width="128" height="128" alt="Paperboat">
 
-<h1>Ferry</h1>
+<h1>Paperboat</h1>
 
 <h3>将另一台 Mac 上的单个窗口带到这台 Mac 上，如同本地窗口一样使用。</h3>
 
 <p>原生 Retina 清晰度，直接使用这台 Mac 的指针与键盘操作——指针画面从不串流。</p>
 
-<p><a href="https://github.com/JunJayDev/ferry/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/JunJayDev/ferry?style=flat-square&label=release&color=0b6f86"></a> <img alt="macOS 15+ · Apple silicon" src="https://img.shields.io/badge/macOS-15%2B%20%C2%B7%20Apple%20silicon-0b6f86?style=flat-square&logo=apple&logoColor=white"> <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-0b6f86?style=flat-square"></a></p>
+<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/JunJayDev/paperboat?style=flat-square&label=release&color=0b6f86"></a> <img alt="macOS 15+ · Apple silicon" src="https://img.shields.io/badge/macOS-15%2B%20%C2%B7%20Apple%20silicon-0b6f86?style=flat-square&logo=apple&logoColor=white"> <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-0b6f86?style=flat-square"></a></p>
 
-<p><a href="https://github.com/JunJayDev/ferry/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-zh-dark.svg"><img src=".github/assets/download-zh-light.svg" alt="下载 Mac 版" height="52"></picture></a></p>
+<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-zh-dark.svg"><img src=".github/assets/download-zh-light.svg" alt="下载 Mac 版" height="52"></picture></a></p>
 
 <p><sub>免费且开源 · 需要 macOS 15 或更高版本与 Apple 芯片</sub></p>
 
 <br>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/demo-dark.gif"><img src=".github/assets/demo-light.gif" alt="Ferry 演示动画：在当前 Mac 上列出 Mac mini 的窗口，先将备忘录带到本地，程序坞随即出现备忘录图标且窗口左上角外侧悬浮“送回”按钮，拖动备忘录调整位置后再将终端带到本地，最后点击“送回”依次将两个窗口送回 Mac mini。" width="100%"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/demo-dark.gif"><img src=".github/assets/demo-light.gif" alt="Paperboat 演示动画：在当前 Mac 上列出 Mac mini 的窗口，先将备忘录带到本地，程序坞随即出现备忘录图标且窗口左上角外侧悬浮“送回”按钮，拖动备忘录调整位置后再将终端带到本地，最后点击“送回”依次将两个窗口送回 Mac mini。" width="100%"></picture>
 
 </div>
 
@@ -44,20 +44,20 @@
 
 ## 工作原理
 
-您最多可以同时连接 4 台 Mac，窗口和应用按 Mac 分组显示。运行 Ferry Host 0.5.0 的 Mac 也可以同时向最多 4 台设备共享窗口。另一台设备打开您正在使用的窗口时，只有这个窗口会转到那台设备上，其他窗口留在原处。
+您最多可以同时连接 4 台 Mac，窗口和应用按 Mac 分组显示。运行 Paperboat Host 0.5.0 的 Mac 也可以同时向最多 4 台设备共享窗口。另一台设备打开您正在使用的窗口时，只有这个窗口会转到那台设备上，其他窗口留在原处。
 
-当您打开第一个远程窗口时，Ferry Host 会在另一台 Mac 上为您的设备创建一个虚拟显示器。它将窗口所在区域编码为 HEVC 视频，连同声音、菜单和指针形状一起传回。通过 Tailscale 连接时，Ferry 会先以较低的码率传输，再根据网络状况调整。
+当您打开第一个远程窗口时，Paperboat Host 会在另一台 Mac 上为您的设备创建一个虚拟显示器。它将窗口所在区域编码为 HEVC 视频，连同声音、菜单和指针形状一起传回。通过 Tailscale 连接时，Paperboat 会先以较低的码率传输，再根据网络状况调整。
 
 ## 快速开始
 
 <table>
 <tr>
-<td width="40%" valign="middle"><h3>1&ensp;打开窗口共享</h3>在有窗口的 Mac 上安装 Ferry，并打开“共享这台 Mac 的窗口”。首次开启时，Ferry Host 的设置窗口会引导你授予所需的两项权限。</td>
-<td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/setup-zh-dark.png"><img src=".github/assets/setup-zh-light.png" alt="Ferry Host 的首次设置窗口，用于请求两项 macOS 权限" width="440"></picture></td>
+<td width="40%" valign="middle"><h3>1&ensp;打开窗口共享</h3>在有窗口的 Mac 上安装 Paperboat，并打开“共享这台 Mac 的窗口”。首次开启时，Paperboat Host 的设置窗口会引导你授予所需的两项权限。</td>
+<td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/setup-zh-dark.png"><img src=".github/assets/setup-zh-light.png" alt="Paperboat Host 的首次设置窗口，用于请求两项 macOS 权限" width="440"></picture></td>
 </tr>
 <tr>
-<td width="40%" valign="middle"><h3>2&ensp;打开 Ferry</h3>在您面前的 Mac 上打开 Ferry，从附近的 Mac 列表中选择另一台 Mac，或手动输入其主机名或 IP 地址。</td>
-<td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/choose-zh-dark.png"><img src=".github/assets/choose-zh-light.png" alt="Ferry 显示附近正在共享窗口的 Mac 列表" width="440"></picture></td>
+<td width="40%" valign="middle"><h3>2&ensp;打开 Paperboat</h3>在您面前的 Mac 上打开 Paperboat，从附近的 Mac 列表中选择另一台 Mac，或手动输入其主机名或 IP 地址。</td>
+<td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/choose-zh-dark.png"><img src=".github/assets/choose-zh-light.png" alt="Paperboat 显示附近正在共享窗口的 Mac 列表" width="440"></picture></td>
 </tr>
 <tr>
 <td width="40%" valign="middle"><h3>3&ensp;配对并选择窗口</h3>核对两台 Mac 上显示的六位配对码一致后，在另一台 Mac 上点击「允许」。随后点击列表中的任意窗口即可将其带过来。</td>
@@ -65,23 +65,31 @@
 </tr>
 </table>
 
-<p><a href="https://github.com/JunJayDev/ferry/releases/latest"><b>下载 Mac 版</b></a> · 若两台 Mac 处于不同网络，请在两台 Mac 上安装 <a href="https://tailscale.com">Tailscale</a> 并登录同一账号。</p>
+<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><b>下载 Mac 版</b></a> · 若两台 Mac 处于不同网络，请在两台 Mac 上安装 <a href="https://tailscale.com">Tailscale</a> 并登录同一账号。</p>
 
 ## 常见问题
 
 <details>
-<summary><b>Ferry Host 需要哪些权限，原因是什么？</b></summary>
+<summary><b>它以前是不是叫 Ferry？</b></summary>
 <br>
 
-Ferry Host 需要在「系统设置」中获取两项权限：「屏幕与系统录音」用于采集窗口画面及其应用的音频；「辅助功能」用于移动这些窗口，并将点击、滚动和按键操作传递给对应应用。
+是的。0.5.0 及以前的版本叫 Ferry，仓库是 JunJayDev/ferry。App Store 上已经有一款同名的 App，所以改了名字。原来的配对和设置都会保留，之前给 Ferry Host 的权限也不用重新授权。
 
 </details>
 
 <details>
-<summary><b>Ferry 会收集哪些信息？有哪些数据会离开我的 Mac？</b></summary>
+<summary><b>Paperboat Host 需要哪些权限，原因是什么？</b></summary>
 <br>
 
-不会向我们发送任何信息。Ferry 无需账号，没有我们的服务器，也不包含任何统计分析或追踪。所有流量仅在您的两台 Mac 之间通过局域网或 Tailscale 传输。
+Paperboat Host 需要在「系统设置」中获取两项权限：「屏幕与系统录音」用于采集窗口画面及其应用的音频；「辅助功能」用于移动这些窗口，并将点击、滚动和按键操作传递给对应应用。
+
+</details>
+
+<details>
+<summary><b>Paperboat 会收集哪些信息？有哪些数据会离开我的 Mac？</b></summary>
+<br>
+
+不会向我们发送任何信息。Paperboat 无需账号，没有我们的服务器，也不包含任何统计分析或追踪。所有流量仅在您的两台 Mac 之间通过局域网或 Tailscale 传输。
 
 </details>
 
@@ -89,7 +97,7 @@ Ferry Host 需要在「系统设置」中获取两项权限：「屏幕与系统
 <summary><b>连接如何保障安全？</b></summary>
 <br>
 
-首次连接时，两台 Mac 会显示相同的六位配对码，需在存放窗口的 Mac 上点击「允许」。此后两台 Mac 使用共同协商的密钥连接，密钥本身不会在网络中传输，仅保存在当前用户账户可读的本地文件中。画面、声音、点击、按键、剪贴板和麦克风等全部流量均经 TLS 加密。已配对的 Mac 会列在 Ferry Host 菜单中，随时可以移除。
+首次连接时，两台 Mac 会显示相同的六位配对码，需在存放窗口的 Mac 上点击「允许」。此后两台 Mac 使用共同协商的密钥连接，密钥本身不会在网络中传输，仅保存在当前用户账户可读的本地文件中。画面、声音、点击、按键、剪贴板和麦克风等全部流量均经 TLS 加密。已配对的 Mac 会列在 Paperboat Host 菜单中，随时可以移除。
 
 </details>
 
@@ -97,15 +105,15 @@ Ferry Host 需要在「系统设置」中获取两项权限：「屏幕与系统
 <summary><b>两台 Mac 位于不同网络时如何使用？</b></summary>
 <br>
 
-Ferry 借助 <a href="https://tailscale.com">Tailscale</a> 实现跨网络连接。在两台 Mac 上安装 Tailscale 并登录同一账号后，Tailscale 网络中运行 Ferry Host 的 Mac 会显示在单独分组中，在家配对过的 Mac 也会沿用同一配对记录自动识别。出门或回家均无需切换，Ferry 会自动使用能够连通的地址。另一台 Mac 需保持唤醒状态；若两台 Mac 无法直接连通，Tailscale 会通过中继转发流量，此时画面会变柔和，延迟也会有所增加。
+Paperboat 借助 <a href="https://tailscale.com">Tailscale</a> 实现跨网络连接。在两台 Mac 上安装 Tailscale 并登录同一账号后，Tailscale 网络中运行 Paperboat Host 的 Mac 会显示在单独分组中，在家配对过的 Mac 也会沿用同一配对记录自动识别。出门或回家均无需切换，Paperboat 会自动使用能够连通的地址。另一台 Mac 需保持唤醒状态；若两台 Mac 无法直接连通，Tailscale 会通过中继转发流量，此时画面会变柔和，延迟也会有所增加。
 
 </details>
 
 <details>
-<summary><b>为什么 Ferry 没有上架 Mac App Store？</b></summary>
+<summary><b>为什么 Paperboat 没有上架 Mac App Store？</b></summary>
 <br>
 
-Ferry Host 使用了少量 macOS 私有接口，主要用于创建虚拟显示器。使用私有接口的应用无法上架 Mac App Store，且未来的 macOS 更新可能会使其失效。
+Paperboat Host 使用了少量 macOS 私有接口，主要用于创建虚拟显示器。使用私有接口的应用无法上架 Mac App Store，且未来的 macOS 更新可能会使其失效。
 
 </details>
 
@@ -113,7 +121,7 @@ Ferry Host 使用了少量 macOS 私有接口，主要用于创建虚拟显示�
 <summary><b>另一台 Mac 上的应用如何使用这台 Mac 的麦克风？</b></summary>
 <br>
 
-在另一台 Mac 上安装免费的虚拟音频设备 <a href="https://existential.audio/blackhole/">BlackHole 2ch</a>，并将其设为该 Mac 的默认输入设备；Ferry Host 的菜单会显示是否已配置完成。配置好后，另一台 Mac 上的应用即可使用这台 Mac 的麦克风进行听写、语音聊天和通话。Ferry 仅在远程应用正在录音时开启本机麦克风。
+在另一台 Mac 上安装免费的虚拟音频设备 <a href="https://existential.audio/blackhole/">BlackHole 2ch</a>，并将其设为该 Mac 的默认输入设备；Paperboat Host 的菜单会显示是否已配置完成。配置好后，另一台 Mac 上的应用即可使用这台 Mac 的麦克风进行听写、语音聊天和通话。Paperboat 仅在远程应用正在录音时开启本机麦克风。
 
 </details>
 
@@ -121,7 +129,7 @@ Ferry Host 使用了少量 macOS 私有接口，主要用于创建虚拟显示�
 <summary><b>应用如何更新？</b></summary>
 <br>
 
-Ferry 通过 Sparkle 自动更新，大约每天检查一次，并在安装前询问。如果一台 Mac 只用来共享窗口、平时不会打开 Ferry，它会在后台每天检查一次，自动下载并安装更新，在没有设备连接时切换到新版本。
+Paperboat 通过 Sparkle 自动更新，大约每天检查一次，并在安装前询问。如果一台 Mac 只用来共享窗口、平时不会打开 Paperboat，它会在后台每天检查一次，自动下载并安装更新，在没有设备连接时切换到新版本。
 
 </details>
 
@@ -134,10 +142,10 @@ Ferry 通过 Sparkle 自动更新，大约每天检查一次，并在安装前�
 </details>
 
 <details>
-<summary><b>Ferry 收费吗？</b></summary>
+<summary><b>Paperboat 收费吗？</b></summary>
 <br>
 
-Ferry 免费且开源，采用 GPL-3.0 许可证。
+Paperboat 免费且开源，采用 GPL-3.0 许可证。
 
 </details>
 
@@ -145,22 +153,22 @@ Ferry 免费且开源，采用 GPL-3.0 许可证。
 <summary><b>目前有哪些已知限制？</b></summary>
 <br>
 
-- 操作远程窗口时，Ferry 会使用另一台 Mac 唯一的指针，因此坐在那台 Mac 前的人无法同时操作（结束后指针会回到原位）。
+- 操作远程窗口时，Paperboat 会使用另一台 Mac 唯一的指针，因此坐在那台 Mac 前的人无法同时操作（结束后指针会回到原位）。
 - 带入第一个窗口时需要创建虚拟显示器，大约耗时两秒。
-- 将文件拖到远程窗口上，文件会存入另一台 Mac 的「下载」文件夹，Ferry 还会尝试将文件交给指针下的应用。文件暂时只能单向拖入，每次最多 4 GB、500 个文件。文件夹请先压缩。
+- 将文件拖到远程窗口上，文件会存入另一台 Mac 的「下载」文件夹，Paperboat 还会尝试将文件交给指针下的应用。文件暂时只能单向拖入，每次最多 4 GB、500 个文件。文件夹请先压缩。
 - 远程应用的声音在这台 Mac 播放的同时，仍会在另一台 Mac 自身的扬声器中播放。
-- 较早版本的 Ferry Host 一次只能连接一台设备。要同时连接多台设备或接收文件，请更新共享窗口的 Mac。
+- 较早版本的 Paperboat Host 一次只能连接一台设备。要同时连接多台设备或接收文件，请更新共享窗口的 Mac。
 - 在 macOS 27 上，系统的「正在共享」胶囊会遮挡被采集窗口的红、黄、绿按钮；请改用「送回」、⌘W 和 ⌘M。
 
 </details>
 
 ## 隐私
 
-Ferry 无需账号，在您的 Mac 之间不经过我们的任何服务器，也不包含任何分析或追踪。两台 Mac 之间的所有通信均经 TLS 加密，配对密钥仅保存在您的 Mac 上，且仅您的用户账户可读。 [阅读完整隐私政策 →](PRIVACY.zh-CN.md)
+Paperboat 无需账号，在您的 Mac 之间不经过我们的任何服务器，也不包含任何分析或追踪。两台 Mac 之间的所有通信均经 TLS 加密，配对密钥仅保存在您的 Mac 上，且仅您的用户账户可读。 [阅读完整隐私政策 →](PRIVACY.zh-CN.md)
 
 ## 开发者
 
-Ferry 使用 Swift 构建；从源码编译的方法、项目结构与测试说明请参阅独立文档。
+Paperboat 使用 Swift 构建；从源码编译的方法、项目结构与测试说明请参阅独立文档。
 
 ```sh
 swift build          # compile everything
@@ -172,6 +180,6 @@ Scripts/build.sh     # build and sign the apps into build/
 
 ## 许可证
 
-Ferry 是采用 [GNU General Public License](LICENSE) 第 3 版许可协议的自由软件。
+Paperboat 是采用 [GNU General Public License](LICENSE) 第 3 版许可协议的自由软件。
 
-<sub>Mac、macOS 和 App Store 是 Apple Inc. 的商标；Tailscale 和 BlackHole 归其各自所有者所有；Ferry 与上述各方均无关联。</sub>
+<sub>Mac、macOS 和 App Store 是 Apple Inc. 的商标；Tailscale 和 BlackHole 归其各自所有者所有；Paperboat 与上述各方均无关联。</sub>

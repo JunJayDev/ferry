@@ -1,21 +1,21 @@
 #!/bin/bash
-# Builds the apps into build/ and signs them: build/Ferry.app, with Ferry Host
-# inside it (Contents/Library/LoginItems/Ferry Host.app, the helper that runs
-# once the user turns on sharing this Mac's windows), and build/Ferry Probe.app,
+# Builds the apps into build/ and signs them: build/Paperboat.app, with Paperboat Host
+# inside it (Contents/Library/LoginItems/Paperboat Host.app, the helper that runs
+# once the user turns on sharing this Mac's windows), and build/Paperboat Probe.app,
 # a test app.
 #
 #   Scripts/build.sh            release build
 #   CONFIG=debug Scripts/build.sh
 #
 # Version, build number and bundle identifiers come from Support/Release.conf
-# and are written into each app's Info.plist. Only with FERRY_UPDATES=1
-# (Scripts/package.sh sets it) does Ferry also get the update feed and
-# Sparkle's public key; any other build never looks for updates. Ferry Host
-# never has a feed: it is updated with the Ferry it lives in.
+# and are written into each app's Info.plist. Only with PAPERBOAT_UPDATES=1
+# (Scripts/package.sh sets it) does Paperboat also get the update feed and
+# Sparkle's public key; any other build never looks for updates. Paperboat Host
+# never has a feed: it is updated with the Paperboat it lives in.
 #
-# Every build but a release (FERRY_UPDATES=1) is compiled with
-# FERRY_DEV_SECRET: it accepts and uses the secret Scripts/deploy.sh puts on
-# both Macs (FerrySecurity.developmentKey). A release has no such code and
+# Every build but a release (PAPERBOAT_UPDATES=1) is compiled with
+# PAPERBOAT_DEV_SECRET: it accepts and uses the secret Scripts/deploy.sh puts on
+# both Macs (PaperboatSecurity.developmentKey). A release has no such code and
 # only ever connects through pairing.
 #
 # Signing uses a real identity when there is one: macOS ties the Screen
@@ -23,29 +23,29 @@
 # changes with every build, which throws the grants away each time. The first
 # "Developer ID Application" identity in the keychain is used, else the first
 # "Apple Development" one, else an ad-hoc signature.
-# FERRY_SIGN_IDENTITY names an identity; FERRY_SIGN_IDENTITY=- signs ad-hoc.
+# PAPERBOAT_SIGN_IDENTITY names an identity; PAPERBOAT_SIGN_IDENTITY=- signs ad-hoc.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source Support/Release.conf
 
 CONFIG=${CONFIG:-release}
-IDENTITY=${FERRY_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Developer ID Application/{print $2; exit}')}
+IDENTITY=${PAPERBOAT_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Developer ID Application/{print $2; exit}')}
 if [ -z "$IDENTITY" ]; then
     IDENTITY=$(security find-identity -v -p codesigning | awk '/Apple Development/{print $2; exit}')
 fi
 if [ -z "$IDENTITY" ] || [ "$IDENTITY" = "-" ]; then
     [ -z "$IDENTITY" ] && echo -n "No code signing identity found; " >&2
     IDENTITY=-
-    echo "signing ad-hoc. macOS forgets Ferry Host's Screen Recording and" \
+    echo "signing ad-hoc. macOS forgets Paperboat Host's Screen Recording and" \
         "Accessibility permissions after every such build." >&2
 fi
-if [ "${FERRY_UPDATES:-0}" = 1 ] && [ -z "$FERRY_SPARKLE_PUBLIC_KEY" ]; then
-    echo "FERRY_UPDATES=1 needs FERRY_SPARKLE_PUBLIC_KEY (Support/Release.conf)" >&2
+if [ "${PAPERBOAT_UPDATES:-0}" = 1 ] && [ -z "$PAPERBOAT_SPARKLE_PUBLIC_KEY" ]; then
+    echo "PAPERBOAT_UPDATES=1 needs PAPERBOAT_SPARKLE_PUBLIC_KEY (Support/Release.conf)" >&2
     exit 1
 fi
 
-DEV=(-Xswiftc -DFERRY_DEV_SECRET)
-[ "${FERRY_UPDATES:-0}" = 1 ] && DEV=()
+DEV=(-Xswiftc -DPAPERBOAT_DEV_SECRET)
+[ "${PAPERBOAT_UPDATES:-0}" = 1 ] && DEV=()
 
 # Keep the compiler's full output in build/build.log; print only the errors.
 mkdir -p build
@@ -68,13 +68,13 @@ stamp() {
         pb "Add :$1 $2 $3"
     }
     put CFBundleIdentifier string "$id"
-    put CFBundleShortVersionString string "$FERRY_VERSION"
-    put CFBundleVersion string "$FERRY_BUILD"
-    put LSMinimumSystemVersion string "$FERRY_MINIMUM_MACOS"
-    [ "$former" != - ] && put FerryFormerBundleIdentifier string "$former"
-    if [ "$feed" != - ] && [ "${FERRY_UPDATES:-0}" = 1 ]; then
-        put SUFeedURL string "$FERRY_DOWNLOADS/$feed"
-        put SUPublicEDKey string "$FERRY_SPARKLE_PUBLIC_KEY"
+    put CFBundleShortVersionString string "$PAPERBOAT_VERSION"
+    put CFBundleVersion string "$PAPERBOAT_BUILD"
+    put LSMinimumSystemVersion string "$PAPERBOAT_MINIMUM_MACOS"
+    [ "$former" != - ] && put PaperboatFormerBundleIdentifier string "$former"
+    if [ "$feed" != - ] && [ "${PAPERBOAT_UPDATES:-0}" = 1 ]; then
+        put SUFeedURL string "$PAPERBOAT_DOWNLOADS/$feed"
+        put SUPublicEDKey string "$PAPERBOAT_SPARKLE_PUBLIC_KEY"
         put SUEnableAutomaticChecks bool true
     fi
     return 0
@@ -101,7 +101,7 @@ bundle() {
     fi
     # The Info.plist's texts in each language (Support/Localization/<Client
     # or Host>/<language>.lproj/InfoPlist.strings). Traditional Chinese gets
-    # the simplified texts, as the interface does (Language in FerryKit).
+    # the simplified texts, as the interface does (Language in PaperboatKit).
     local texts
     texts="Support/Localization/$(basename "$3" -Info.plist)"
     if [ -d "$texts" ]; then
@@ -111,32 +111,32 @@ bundle() {
     fi
 }
 
-for exe in FerryHost Ferry FerryProbe FerryDockTile; do
+for exe in PaperboatHost Paperboat PaperboatProbe PaperboatDockTile; do
     [ -x "$BIN/$exe" ] || { echo "build failed: $exe missing" >&2; exit 1; }
 done
-if otool -L "$BIN/FerryHost" | grep -q Sparkle.framework; then
-    echo "build failed: FerryHost links Sparkle; it is updated with Ferry, never by itself" >&2
+if otool -L "$BIN/PaperboatHost" | grep -q Sparkle.framework; then
+    echo "build failed: PaperboatHost links Sparkle; it is updated with Paperboat, never by itself" >&2
     exit 1
 fi
 
-# Ferry, signed from the inside out: Ferry Host, the Dock tiles' program,
-# Sparkle's parts, then Ferry itself, whose signature covers them all.
-APP=build/Ferry.app
-HELPER="$APP/Contents/Library/LoginItems/Ferry Host.app"
-bundle "$APP" Ferry Support/Client-Info.plist "$FERRY_ID" "$FERRY_FORMER_ID" ferry-appcast.xml
+# Paperboat, signed from the inside out: Paperboat Host, the Dock tiles' program,
+# Sparkle's parts, then Paperboat itself, whose signature covers them all.
+APP=build/Paperboat.app
+HELPER="$APP/Contents/Library/LoginItems/Paperboat Host.app"
+bundle "$APP" Paperboat Support/Client-Info.plist "$PAPERBOAT_ID" "$PAPERBOAT_FORMER_ID" paperboat-appcast.xml
 # The Dock icon while another Mac's windows are here (ClientApp.showControlling).
-cp Support/FerryControlling.png "$APP/Contents/Resources/FerryControlling.png"
-# Ferry Host keeps its own identifier, so that the Screen Recording and
-# Accessibility permissions a Mac gave it stay; macOS starts it as Ferry's
+cp Support/PaperboatControlling.png "$APP/Contents/Resources/PaperboatControlling.png"
+# Paperboat Host keeps its own identifier, so that the Screen Recording and
+# Accessibility permissions a Mac gave it stay; macOS starts it as Paperboat's
 # login item (SMAppService.loginItem) once sharing is on.
-bundle "$HELPER" FerryHost Support/Host-Info.plist "$FERRY_HOST_ID" "$FERRY_FORMER_HOST_ID" -
+bundle "$HELPER" PaperboatHost Support/Host-Info.plist "$PAPERBOAT_HOST_ID" "$PAPERBOAT_FORMER_HOST_ID" -
 sign "$HELPER"
 mkdir -p "$APP/Contents/Helpers"
-cp "$BIN/FerryDockTile" "$APP/Contents/Helpers/FerryDockTile"
-sign "$APP/Contents/Helpers/FerryDockTile"
+cp "$BIN/PaperboatDockTile" "$APP/Contents/Helpers/PaperboatDockTile"
+sign "$APP/Contents/Helpers/PaperboatDockTile"
 # Sparkle (updates): embedded without the XPC services only sandboxed apps
 # need, and signed from the inside out.
-install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Ferry" 2>/dev/null || true
+install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Paperboat" 2>/dev/null || true
 mkdir -p "$APP/Contents/Frameworks"
 rsync -a --delete --exclude XPCServices "$SPARKLE" "$APP/Contents/Frameworks/"
 FW="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
@@ -145,6 +145,6 @@ for part in "$FW/Autoupdate" "$FW/Updater.app" "$APP/Contents/Frameworks/Sparkle
 done
 sign "$APP"
 
-bundle "build/Ferry Probe.app" FerryProbe Support/Probe-Info.plist "$FERRY_PROBE_ID" - -
-sign "build/Ferry Probe.app"
-echo "built $FERRY_VERSION ($FERRY_BUILD): build/Ferry.app (with Ferry Host inside), build/Ferry Probe.app"
+bundle "build/Paperboat Probe.app" PaperboatProbe Support/Probe-Info.plist "$PAPERBOAT_PROBE_ID" - -
+sign "build/Paperboat Probe.app"
+echo "built $PAPERBOAT_VERSION ($PAPERBOAT_BUILD): build/Paperboat.app (with Paperboat Host inside), build/Paperboat Probe.app"

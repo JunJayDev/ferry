@@ -1,5 +1,5 @@
 #!/bin/bash
-# Ferry and Ferry Host in English and in Chinese, in light and dark, on this
+# Paperboat and Paperboat Host in English and in Chinese, in light and dark, on this
 # Mac alone: Scripts/first-use-test.sh (the host's setup window and pairing
 # question, the client's list before a host is chosen) and, against the mock
 # host, Tests/e2e/mock-language.json (the list while connected, the bar
@@ -21,12 +21,12 @@ ROOT=${1:-build/evidence/english}
 mkdir -p "$ROOT"
 ROOT=$(cd "$ROOT" && pwd)
 for language in en zh-Hans; do
-    FERRY_TEST_LANGUAGE=$language Scripts/first-use-test.sh "$ROOT/$language/first-use" | tail -1
+    PAPERBOAT_TEST_LANGUAGE=$language Scripts/first-use-test.sh "$ROOT/$language/first-use" | tail -1
     for appearance in light dark; do
         dir="$ROOT/$language/connected-$appearance"
-        FERRY_CLIENT_ARGS="--appearance $appearance -AppleLanguages ($language)" \
+        PAPERBOAT_CLIENT_ARGS="--appearance $appearance -AppleLanguages ($language)" \
             Scripts/mock-test.sh Tests/e2e/mock-language.json "$dir" > /dev/null
-        expected=$([ "$language" = en ] && echo "About Ferry" || echo "关于 Ferry")
+        expected=$([ "$language" = en ] && echo "About Paperboat" || echo "关于 Paperboat")
         python3 - "$dir/here.json" "$expected" <<'EOF'
 import json, sys
 state = json.load(open(sys.argv[1]))

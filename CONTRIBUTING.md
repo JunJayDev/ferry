@@ -1,4 +1,4 @@
-# Contributing to Ferry
+# Contributing to Paperboat
 
 Bug reports and ideas are welcome. Code contributions are not accepted for
 now, so pull requests that change code cannot be merged yet. This may change
@@ -7,7 +7,7 @@ later.
 ## Issues
 
 Say which macOS version each Mac runs, what you did, what you expected and
-what happened. Logs are in `~/Library/Logs/Ferry/` on each Mac (`host.log`
+what happened. Logs are in `~/Library/Logs/Paperboat/` on each Mac (`host.log`
 on the host, `client.log` on the other). Check them for anything private
 before you attach them: they can hold window titles and host names.
 

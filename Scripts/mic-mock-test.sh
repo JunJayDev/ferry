@@ -13,27 +13,27 @@
 #
 # Nothing is heard and no permission is asked. The client runs as a bundle of
 # its own (com.whyeung.ferry.test) with a home folder of its own, so the
-# installed Ferry's settings, pairings and log are not touched, and it does
+# installed Paperboat's settings, pairings and log are not touched, and it does
 # not take the keyboard. The mock listens on ports of its own (7520 and 7521
-# unless FERRY_MOCK_PORT says otherwise) and is not advertised. Ferry's
+# unless PAPERBOAT_MOCK_PORT says otherwise) and is not advertised. Paperboat's
 # window is captured by its window number into build/evidence/mic. The
 # explanation for a host without a virtual microphone is a sheet, which
 # brings the test client forward for a moment.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=${1:-build/mic-test}
-PORT=${FERRY_MOCK_PORT:-7520}
+PORT=${PAPERBOAT_MOCK_PORT:-7520}
 mkdir -p "$OUT" build/evidence/mic
 OUT=$(cd "$OUT" && pwd)
 EVIDENCE=$(cd build/evidence/mic && pwd)
 
-swift build --product Ferry > "$OUT/build.log" 2>&1 && swift build --product FerryMock >> "$OUT/build.log" 2>&1 \
+swift build --product Paperboat > "$OUT/build.log" 2>&1 && swift build --product PaperboatMock >> "$OUT/build.log" 2>&1 \
     || { tail -20 "$OUT/build.log"; exit 1; }
 BIN=$(swift build --show-bin-path)
 
-APP="$OUT/Ferry Test.app"
+APP="$OUT/Paperboat Test.app"
 mkdir -p "$APP/Contents/MacOS" "$OUT/home"
-cp "$BIN/Ferry" "$APP/Contents/MacOS/Ferry"
+cp "$BIN/Paperboat" "$APP/Contents/MacOS/Paperboat"
 sed 's#<string>com.whyeung.ferry</string>#<string>com.whyeung.ferry.test</string>#' Support/Client-Info.plist \
     > "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP" 2>/dev/null
@@ -50,13 +50,13 @@ scenario() {
     local dir="$OUT/$name"
     mkdir -p "$dir"
     echo "$script" > "$dir/script.json"
-    "$BIN/FerryMock" --port "$PORT" --name "Ferry Mock (microphone test)" --mic-report "$dir/mic-report.json" "$@" \
+    "$BIN/PaperboatMock" --port "$PORT" --name "Paperboat Mock (microphone test)" --mic-report "$dir/mic-report.json" "$@" \
         > "$dir/mock.log" 2>&1 &
     MOCK=$!
     sleep 1
     capture "$dir" &
     local capturing=$!
-    CFFIXED_USER_HOME="$OUT/home" "$APP/Contents/MacOS/Ferry" --host 127.0.0.1 --port "$PORT" --pair --quiet \
+    CFFIXED_USER_HOME="$OUT/home" "$APP/Contents/MacOS/Paperboat" --host 127.0.0.1 --port "$PORT" --pair --quiet \
         --network-fixture "$OUT/fixture.json" --mic-tone 440 --volume 0 --dump "$dir/dump" \
         --script "$dir/script.json" --quit-after 60 $CLIENT_OPTIONS > "$dir/client.stderr" 2>&1 || true
     kill $capturing 2>/dev/null || true

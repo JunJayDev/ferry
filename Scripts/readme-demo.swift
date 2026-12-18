@@ -2,27 +2,27 @@ import AppKit
 
 // Draws the frames of the README's animation: two screens, one behind the
 // other. In front, this Mac with the real client, from pictures of it
-// (Scripts/readme-demo.sh takes them): Ferry's window list, the windows it
+// (Scripts/readme-demo.sh takes them): Paperboat's window list, the windows it
 // fetched and the bar outside one are those pictures, unchanged; only the
 // desktop around them is drawn here (wallpaper, menu bar, the Dock with this
-// Mac's icons, the pointer). Behind it, the Mac mini running Ferry Host, with
+// Mac's icons, the pointer). Behind it, the Mac mini running Paperboat Host, with
 // the mock host's demo windows as it renders them (<captures>/mini, from
-// FerryMock --demo-pictures): a window brought over leaves its screen at the
+// PaperboatMock --demo-pictures): a window brought over leaves its screen at the
 // moment it arrives in front, and comes back to its place when sent back.
 //
-//   readme-demo <captures> <frames-out> <light|dark> <Ferry.app>
+//   readme-demo <captures> <frames-out> <light|dark> <Paperboat.app>
 //
 // Writes frame-0000.png … at 1280 by 800 pixels, 20 a second.
 
 let arguments = CommandLine.arguments
 guard arguments.count == 5 else {
-    FileHandle.standardError.write("usage: readme-demo <captures> <frames-out> <light|dark> <Ferry.app>\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: readme-demo <captures> <frames-out> <light|dark> <Paperboat.app>\n".data(using: .utf8)!)
     exit(2)
 }
 let captures = URL(fileURLWithPath: arguments[1])
 let output = URL(fileURLWithPath: arguments[2])
 let dark = arguments[3] == "dark"
-let ferryApp = arguments[4]
+let paperboatApp = arguments[4]
 _ = NSApplication.shared
 NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
 
@@ -87,8 +87,8 @@ guard let listPicture = start["list"], let listBusy = startBusy["list"], let lis
 func tileIcon(_ name: String, pid: Int) -> CGImage { image("\(name)-tile-\(pid).png") }
 let notesTile = tileIcon("s1", pid: 21), terminalTile = tileIcon("s2", pid: 22)
 
-/// The menu bar's titles: Ferry's own (the first is its app menu), and with
-/// a fetched window in front Ferry's app menu followed by the remote app's
+/// The menu bar's titles: Paperboat's own (the first is its app menu), and with
+/// a fetched window in front Paperboat's app menu followed by the remote app's
 /// menus, as MenuProxy shows them.
 func menuTitles(_ name: String, remote: Bool) -> [String] {
     let state = json("\(name).json")
@@ -97,9 +97,9 @@ func menuTitles(_ name: String, remote: Bool) -> [String] {
             guard let open = title.range(of: " (", options: .backwards) else { return title }
             return String(title[..<open.lowerBound])
         }
-        return ["Ferry"] + titles
+        return ["Paperboat"] + titles
     }
-    return ["Ferry"] + (state["menuBar"] as? [String] ?? []).dropFirst()
+    return ["Paperboat"] + (state["menuBar"] as? [String] ?? []).dropFirst()
 }
 let ownMenus = menuTitles("s0", remote: false)
 let notesMenus = menuTitles("s1", remote: true)
@@ -266,7 +266,7 @@ func symbol(_ name: String, size: Double, weight: NSFont.Weight = .regular) -> N
         .withSymbolConfiguration(.init(pointSize: size, weight: weight).applying(.init(paletteColors: [ink])))
 }
 
-/// This Mac's status icons and the Mac mini's (no battery; Ferry Host's own
+/// This Mac's status icons and the Mac mini's (no battery; Paperboat Host's own
 /// ferry is its only extra), nearest the clock first.
 let frontStatus = ["switch.2", "magnifyingglass", "wifi", "battery.75percent"]
 let miniStatus = ["switch.2", "magnifyingglass", "wifi", "ferry"]
@@ -301,7 +301,7 @@ func drawMenuBar(_ titles: [String], status: [String]) {
 /// which would add an alias arrow.
 func appIcon(_ path: String) -> NSImage {
     let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
-    // Ferry's own, from the bundle just built (not registered with Launch Services).
+    // Paperboat's own, from the bundle just built (not registered with Launch Services).
     if let bundle = Bundle(url: url), let name = bundle.object(forInfoDictionaryKey: "CFBundleIconFile") as? String,
        let file = bundle.url(forResource: name, withExtension: name.hasSuffix(".icns") ? nil : "icns"),
        let image = NSImage(contentsOf: file), !url.path.hasPrefix("/System") {
@@ -318,18 +318,18 @@ let pinned: [(NSImage, Bool)] = [
     (appIcon("/System/Applications/Maps.app"), false),
     (appIcon("/System/Applications/Photos.app"), false),
     (appIcon("/System/Applications/System Settings.app"), false),
-    (appIcon(ferryApp), true),
+    (appIcon(paperboatApp), true),
 ]
-/// Ferry's Dock icon while another Mac's windows are here: the ferry coming
+/// Paperboat's Dock icon while another Mac's windows are here: the ferry coming
 /// bow first (ClientApp.showControlling).
-let controllingIcon = NSImage(contentsOfFile: ferryApp + "/Contents/Resources/FerryControlling.png") ?? pinned[pinned.count - 1].0
+let controllingIcon = NSImage(contentsOfFile: paperboatApp + "/Contents/Resources/PaperboatControlling.png") ?? pinned[pinned.count - 1].0
 let trash = NSImage(named: NSImage.trashEmptyName) ?? appIcon("/System/Library/CoreServices/Dock.app")
 let iconSide = 50.0, slot = 56.0, dockPadding = 7.0
 let dockHeight = iconSide + dockPadding * 2 + 4
 let dockTop = height - 6 - dockHeight
 
-/// Where Ferry's own icon is in the Dock (it is the last of the pinned).
-func ferryIconCenter(tiles: Double) -> CGPoint {
+/// Where Paperboat's own icon is in the Dock (it is the last of the pinned).
+func paperboatIconCenter(tiles: Double) -> CGPoint {
     let count = Double(pinned.count) + tiles + 1
     let dockWidth = count * slot + 21 + dockPadding * 2
     let left = (width - dockWidth) / 2 + dockPadding
@@ -411,7 +411,7 @@ let dragStart = 3.35, dragEnd = 4.05
 let clickList = 4.95
 let clickTerminal = 6.25, terminalArrives = 6.85
 let sendTerminal = 8.05, sendNotes = 9.35
-let clickFerry = 10.65
+let clickPaperboat = 10.65
 
 let stops: [Stop] = [
     Stop(time: 0, point: rest),
@@ -430,8 +430,8 @@ let stops: [Stop] = [
     Stop(time: 8.65, point: plus(plus(terminalOrigin, terminalBarOffset), sendBackButton(terminalBar))),
     Stop(time: sendNotes - 0.12, point: plus(plus(notesMoved, notesBarOffset), sendBackButton(notesBar))),
     Stop(time: 9.85, point: plus(plus(notesMoved, notesBarOffset), sendBackButton(notesBar))),
-    Stop(time: clickFerry - 0.12, point: ferryIconCenter(tiles: 0)),
-    Stop(time: 11.2, point: ferryIconCenter(tiles: 0)),
+    Stop(time: clickPaperboat - 0.12, point: paperboatIconCenter(tiles: 0)),
+    Stop(time: 11.2, point: paperboatIconCenter(tiles: 0)),
     Stop(time: duration - 0.2, point: rest),
     Stop(time: duration, point: rest),
 ]
@@ -451,7 +451,7 @@ func pointer(at t: Double) -> CGPoint {
 }
 
 func pressed(at t: Double) -> Bool {
-    for click in [clickNotes, clickList, clickTerminal, sendTerminal, sendNotes, clickFerry] where t >= click - 0.04 && t < click + 0.08 {
+    for click in [clickNotes, clickList, clickTerminal, sendTerminal, sendNotes, clickPaperboat] where t >= click - 0.04 && t < click + 0.08 {
         return true
     }
     return t >= dragStart - 0.06 && t < dragEnd + 0.04
@@ -477,7 +477,7 @@ func drawFront(at t: Double) {
                opacity: terminalOpacity, zoom: (0.96 + 0.04 * terminalIn) * (1 - 0.1 * terminalOut))
 
     // The list: in front at the start, closed by a fetched window, opened
-    // again from the bar and from Ferry's Dock icon.
+    // again from the bar and from Paperboat's Dock icon.
     let listShown: (Shot, Double)? = {
         if t < notesArrives + 0.15 {
             let out = progress(t, notesArrives, notesArrives + 0.15)
@@ -488,8 +488,8 @@ func drawFront(at t: Double) {
             let out = progress(t, terminalArrives, terminalArrives + 0.15)
             return (t >= clickTerminal + 0.06 ? listSecondBusy : listNotesHere, open * (1 - out))
         }
-        if t >= clickFerry + 0.06 {
-            return (listPicture, progress(t, clickFerry + 0.06, clickFerry + 0.22))
+        if t >= clickPaperboat + 0.06 {
+            return (listPicture, progress(t, clickPaperboat + 0.06, clickPaperboat + 0.22))
         }
         return nil
     }()
@@ -518,7 +518,7 @@ func drawFront(at t: Double) {
         drawButtons(of: shot, at: listOrigin, opacity: opacity, zoom: zoom)
     }
 
-    // The menu bar shows the app in front: Ferry's list, or a fetched window.
+    // The menu bar shows the app in front: Paperboat's list, or a fetched window.
     let menus: [String]
     if listShown.map({ $0.1 > 0.5 }) == true {
         menus = ownMenus
@@ -535,7 +535,7 @@ func drawFront(at t: Double) {
     tiles.append((notesTile, progress(t, notesArrives, notesArrives + 0.35) * (1 - progress(t, sendNotes + 0.1, sendNotes + 0.45))))
     tiles.append((terminalTile, progress(t, terminalArrives, terminalArrives + 0.35)
                     * (1 - progress(t, sendTerminal + 0.1, sendTerminal + 0.45))))
-    // Ferry's icon turns while a window of the Mac mini is here.
+    // Paperboat's icon turns while a window of the Mac mini is here.
     let controlling = (t >= notesArrives && t < sendNotes + 0.1) || (t >= terminalArrives && t < sendTerminal + 0.1)
     var dockApps = pinned
     if controlling { dockApps[dockApps.count - 1].0 = controllingIcon }
@@ -680,9 +680,9 @@ func frame(at t: Double) {
     let backBezel = 6.0, frontBezel = 7.0
     drawDisplay(backScreen, bezel: backBezel, shadow: (blur: 24, y: 8, alpha: dark ? 0.5 : 0.16)) { drawMini(at: t) }
     drawDisplay(frontScreen, bezel: frontBezel, shadow: (blur: 44, y: 18, alpha: dark ? 0.7 : 0.3)) { drawFront(at: t) }
-    drawLabel("Mac mini · Ferry Host", symbol: "macmini", x: backScreen.minX - backBezel,
+    drawLabel("Mac mini · Paperboat Host", symbol: "macmini", x: backScreen.minX - backBezel,
               y: backScreen.maxY + backBezel + 12, alignRight: false)
-    drawLabel("MacBook Pro · Ferry", symbol: "laptopcomputer", x: frontScreen.maxX + frontBezel,
+    drawLabel("MacBook Pro · Paperboat", symbol: "laptopcomputer", x: frontScreen.maxX + frontBezel,
               y: frontScreen.minY - frontBezel - 12 - 26, alignRight: true)
 }
 

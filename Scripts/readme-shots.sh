@@ -2,7 +2,7 @@
 # Makes the public README's screenshots of the first-use screens,
 # public/.github/assets/{setup,choose,pair}-{en,zh}-{light,dark}.png, from
 # Scripts/first-use-test.sh's pictures of the real apps (made-up facts, no
-# network): the setup window of sharing this Mac's windows (Ferry Host's
+# network): the setup window of sharing this Mac's windows (Paperboat Host's
 # first state), the Macs found, and the pairing number.
 #
 #   Scripts/readme-shots.sh [work-dir]          default build/readme-shots
@@ -15,7 +15,7 @@ mkdir -p "$WORK"
 swiftc -O -o "$WORK/readme-shots" Scripts/readme-shots.swift
 for language in en zh; do
     [ "$language" = en ] && locale=en || locale=zh-Hans
-    FERRY_TEST_LANGUAGE=$locale Scripts/first-use-test.sh "$WORK/$language" > /dev/null
+    PAPERBOAT_TEST_LANGUAGE=$locale Scripts/first-use-test.sh "$WORK/$language" > /dev/null
     for appearance in light dark; do
         out=public/.github/assets
         "$WORK/readme-shots" "$WORK/$language/host/$appearance/first/window.png" "$out/setup-$language-$appearance.png" "$appearance"

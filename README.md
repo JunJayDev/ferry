@@ -2,23 +2,23 @@
 
 <div align="center">
 
-<img src=".github/assets/icon.png" width="128" height="128" alt="Ferry">
+<img src=".github/assets/icon.png" width="128" height="128" alt="Paperboat">
 
-<h1>Ferry</h1>
+<h1>Paperboat</h1>
 
 <h3>One window of another Mac, used on this Mac as if it were its own.</h3>
 
 <p>Native Retina sharpness, controlled with this Mac's own pointer and keyboard—because the pointer is never streamed.</p>
 
-<p><a href="https://github.com/JunJayDev/ferry/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/JunJayDev/ferry?style=flat-square&label=release&color=0b6f86"></a> <img alt="macOS 15+ · Apple silicon" src="https://img.shields.io/badge/macOS-15%2B%20%C2%B7%20Apple%20silicon-0b6f86?style=flat-square&logo=apple&logoColor=white"> <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-0b6f86?style=flat-square"></a></p>
+<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/JunJayDev/paperboat?style=flat-square&label=release&color=0b6f86"></a> <img alt="macOS 15+ · Apple silicon" src="https://img.shields.io/badge/macOS-15%2B%20%C2%B7%20Apple%20silicon-0b6f86?style=flat-square&logo=apple&logoColor=white"> <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-0b6f86?style=flat-square"></a></p>
 
-<p><a href="https://github.com/JunJayDev/ferry/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-en-dark.svg"><img src=".github/assets/download-en-light.svg" alt="Download for Mac" height="52"></picture></a></p>
+<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-en-dark.svg"><img src=".github/assets/download-en-light.svg" alt="Download for Mac" height="52"></picture></a></p>
 
 <p><sub>Free and open source · Requires macOS 15 or later and Apple silicon</sub></p>
 
 <br>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/demo-dark.gif"><img src=".github/assets/demo-light.gif" alt="Demo animation of Ferry listing open windows on a Mac mini, bringing the Notes window to the local Mac with a Dock icon and a floating send-back button, repositioning it, bringing over Terminal, and sending both windows back to the Mac mini." width="100%"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/demo-dark.gif"><img src=".github/assets/demo-light.gif" alt="Demo animation of Paperboat listing open windows on a Mac mini, bringing the Notes window to the local Mac with a Dock icon and a floating send-back button, repositioning it, bringing over Terminal, and sending both windows back to the Mac mini." width="100%"></picture>
 
 </div>
 
@@ -44,20 +44,20 @@
 
 ## How it works
 
-Connect to up to four Macs at once. The window list groups apps and windows by Mac. Each Mac running Ferry Host 0.5.0 can also share windows with up to four connected devices. If another device opens a window you’re using, that window moves over and your other windows stay put.
+Connect to up to four Macs at once. The window list groups apps and windows by Mac. Each Mac running Paperboat Host 0.5.0 can also share windows with up to four connected devices. If another device opens a window you’re using, that window moves over and your other windows stay put.
 
-When you bring over the first window, Ferry Host creates a virtual display on the other Mac for your device. It sends the area around your windows as HEVC video, along with sound, menus and pointer shapes. On Tailscale connections, Ferry starts at a lower bit rate and adjusts as it measures how much data the connection can carry.
+When you bring over the first window, Paperboat Host creates a virtual display on the other Mac for your device. It sends the area around your windows as HEVC video, along with sound, menus and pointer shapes. On Tailscale connections, Paperboat starts at a lower bit rate and adjusts as it measures how much data the connection can carry.
 
 ## Get started
 
 <table>
 <tr>
-<td width="40%" valign="middle"><h3>1&ensp;Turn on window sharing</h3>Install Ferry on the Mac with the windows and turn on “Share This Mac’s Windows”. On first setup, the Ferry Host setup window guides you through granting the two required permissions.</td>
-<td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/setup-en-dark.png"><img src=".github/assets/setup-en-light.png" alt="Ferry Host&#x27;s setup window requesting the two macOS permissions" width="440"></picture></td>
+<td width="40%" valign="middle"><h3>1&ensp;Turn on window sharing</h3>Install Paperboat on the Mac with the windows and turn on “Share This Mac’s Windows”. On first setup, the Paperboat Host setup window guides you through granting the two required permissions.</td>
+<td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/setup-en-dark.png"><img src=".github/assets/setup-en-light.png" alt="Paperboat Host&#x27;s setup window requesting the two macOS permissions" width="440"></picture></td>
 </tr>
 <tr>
-<td width="40%" valign="middle"><h3>2&ensp;Open Ferry</h3>Open Ferry on the Mac you sit at and select the other Mac from the list of nearby Macs, or enter its host name or IP address.</td>
-<td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/choose-en-dark.png"><img src=".github/assets/choose-en-light.png" alt="Ferry displaying nearby Macs that are sharing their windows" width="440"></picture></td>
+<td width="40%" valign="middle"><h3>2&ensp;Open Paperboat</h3>Open Paperboat on the Mac you sit at and select the other Mac from the list of nearby Macs, or enter its host name or IP address.</td>
+<td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/choose-en-dark.png"><img src=".github/assets/choose-en-light.png" alt="Paperboat displaying nearby Macs that are sharing their windows" width="440"></picture></td>
 </tr>
 <tr>
 <td width="40%" valign="middle"><h3>3&ensp;Pair and pick a window</h3>Check that both Macs show the same six-digit code and click Allow on the other Mac. Then click any window in the list to bring it over.</td>
@@ -65,23 +65,31 @@ When you bring over the first window, Ferry Host creates a virtual display on th
 </tr>
 </table>
 
-<p><a href="https://github.com/JunJayDev/ferry/releases/latest"><b>Download for Mac</b></a> · To connect across different networks, install <a href="https://tailscale.com">Tailscale</a> on both Macs and sign in to the same account.</p>
+<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><b>Download for Mac</b></a> · To connect across different networks, install <a href="https://tailscale.com">Tailscale</a> on both Macs and sign in to the same account.</p>
 
 ## FAQ
 
 <details>
-<summary><b>Which permissions does Ferry Host need, and why?</b></summary>
+<summary><b>Wasn't this called Ferry?</b></summary>
 <br>
 
-Ferry Host requests two permissions in System Settings: Screen &amp; System Audio Recording, to capture the windows and their apps' sound; and Accessibility, to move those windows and pass clicks, scrolling, and keys to their apps.
+Yes. Paperboat was called Ferry up to version 0.5.0, and this repository was JunJayDev/ferry. The name changed because another app called Ferry is on the App Store. Your pairings and settings carry over, and the Ferry Host permissions stay granted.
 
 </details>
 
 <details>
-<summary><b>What does Ferry know about me, and what leaves my Macs?</b></summary>
+<summary><b>Which permissions does Paperboat Host need, and why?</b></summary>
 <br>
 
-Nothing is sent to us. Ferry has no accounts, no servers of ours in between, and no analytics or tracking. All traffic travels only between your Macs over your local network or Tailscale.
+Paperboat Host requests two permissions in System Settings: Screen &amp; System Audio Recording, to capture the windows and their apps' sound; and Accessibility, to move those windows and pass clicks, scrolling, and keys to their apps.
+
+</details>
+
+<details>
+<summary><b>What does Paperboat know about me, and what leaves my Macs?</b></summary>
+<br>
+
+Nothing is sent to us. Paperboat has no accounts, no servers of ours in between, and no analytics or tracking. All traffic travels only between your Macs over your local network or Tailscale.
 
 </details>
 
@@ -89,23 +97,23 @@ Nothing is sent to us. Ferry has no accounts, no servers of ours in between, and
 <summary><b>How is the connection secured?</b></summary>
 <br>
 
-The first time you connect, both Macs display the same six-digit code and you click Allow on the Mac with the windows. The two Macs then establish a shared key that never crosses the network and stays on each Mac in files only your user account can read. All traffic—picture, sound, clicks, keys, clipboard, and microphone—is encrypted with TLS. Paired Macs are listed in Ferry Host's menu and can be removed at any time.
+The first time you connect, both Macs display the same six-digit code and you click Allow on the Mac with the windows. The two Macs then establish a shared key that never crosses the network and stays on each Mac in files only your user account can read. All traffic—picture, sound, clicks, keys, clipboard, and microphone—is encrypted with TLS. Paired Macs are listed in Paperboat Host's menu and can be removed at any time.
 
 </details>
 
 <details>
-<summary><b>How do I use Ferry when my Macs are on different networks?</b></summary>
+<summary><b>How do I use Paperboat when my Macs are on different networks?</b></summary>
 <br>
 
-Ferry relies on <a href="https://tailscale.com">Tailscale</a> to reach across networks. Install Tailscale on both Macs and sign in to the same account; Macs running Ferry Host on your Tailscale network appear in their own section, and a Mac paired at home is recognized by the same pairing. There is nothing to switch when leaving or coming home—Ferry uses whichever address responds. The other Mac must remain awake, and if the Macs cannot reach each other directly, Tailscale relays the traffic, making the picture softer and slightly later.
+Paperboat relies on <a href="https://tailscale.com">Tailscale</a> to reach across networks. Install Tailscale on both Macs and sign in to the same account; Macs running Paperboat Host on your Tailscale network appear in their own section, and a Mac paired at home is recognized by the same pairing. There is nothing to switch when leaving or coming home—Paperboat uses whichever address responds. The other Mac must remain awake, and if the Macs cannot reach each other directly, Tailscale relays the traffic, making the picture softer and slightly later.
 
 </details>
 
 <details>
-<summary><b>Why is Ferry not on the Mac App Store?</b></summary>
+<summary><b>Why is Paperboat not on the Mac App Store?</b></summary>
 <br>
 
-Ferry Host uses a few private macOS interfaces, mainly the one that creates the virtual display. Apps that use private interfaces cannot be distributed on the Mac App Store, and a future macOS update can break them.
+Paperboat Host uses a few private macOS interfaces, mainly the one that creates the virtual display. Apps that use private interfaces cannot be distributed on the Mac App Store, and a future macOS update can break them.
 
 </details>
 
@@ -113,7 +121,7 @@ Ferry Host uses a few private macOS interfaces, mainly the one that creates the 
 <summary><b>How can apps on the other Mac use this Mac's microphone?</b></summary>
 <br>
 
-Install <a href="https://existential.audio/blackhole/">BlackHole 2ch</a>—a free virtual audio device—on the other Mac and set it as its default audio input; Ferry Host's menu shows whether it is set up. Once configured, apps on the other Mac can use this Mac's microphone for dictation, voice chat, and calls. Ferry opens the microphone only while a remote app is recording.
+Install <a href="https://existential.audio/blackhole/">BlackHole 2ch</a>—a free virtual audio device—on the other Mac and set it as its default audio input; Paperboat Host's menu shows whether it is set up. Once configured, apps on the other Mac can use this Mac's microphone for dictation, voice chat, and calls. Paperboat opens the microphone only while a remote app is recording.
 
 </details>
 
@@ -121,7 +129,7 @@ Install <a href="https://existential.audio/blackhole/">BlackHole 2ch</a>—a fre
 <summary><b>How do updates work?</b></summary>
 <br>
 
-Ferry updates itself using Sparkle, checking about once a day and asking before installing. On a Mac used only to share windows where Ferry isn't opened, it checks in the background once a day, downloads and installs updates automatically, and switches to the new version as soon as no device is connected.
+Paperboat updates itself using Sparkle, checking about once a day and asking before installing. On a Mac used only to share windows where Paperboat isn't opened, it checks in the background once a day, downloads and installs updates automatically, and switches to the new version as soon as no device is connected.
 
 </details>
 
@@ -134,10 +142,10 @@ The interface is available in English and Chinese. It displays in Chinese when a
 </details>
 
 <details>
-<summary><b>What does Ferry cost?</b></summary>
+<summary><b>What does Paperboat cost?</b></summary>
 <br>
 
-Ferry is free and open source under the GPL-3.0 license.
+Paperboat is free and open source under the GPL-3.0 license.
 
 </details>
 
@@ -145,22 +153,22 @@ Ferry is free and open source under the GPL-3.0 license.
 <summary><b>What are the current known limitations?</b></summary>
 <br>
 
-- While you work in a remote window, Ferry uses the other Mac's single pointer, so someone sitting at that Mac cannot use it at the same time (it returns to where it was afterward).
+- While you work in a remote window, Paperboat uses the other Mac's single pointer, so someone sitting at that Mac cannot use it at the same time (it returns to where it was afterward).
 - The first window takes about two seconds to appear while the virtual display is created.
-- Drag files onto a remote window to send them to the other Mac’s Downloads folder. Ferry also offers them to the app under the pointer. File transfers work in one direction, up to 4 GB and 500 files per drop. Compress folders first.
+- Drag files onto a remote window to send them to the other Mac’s Downloads folder. Paperboat also offers them to the app under the pointer. File transfers work in one direction, up to 4 GB and 500 files per drop. Compress folders first.
 - Sound from remote apps continues to play on the other Mac's own speakers as well.
-- Earlier versions of Ferry Host accept one device at a time. Update the Mac sharing its windows to use multiple devices and receive files.
+- Earlier versions of Paperboat Host accept one device at a time. Update the Mac sharing its windows to use multiple devices and receive files.
 - On macOS 27, a system "being shared" capsule covers a captured window's red, yellow, and green buttons; use Send Back, ⌘W, and ⌘M instead.
 
 </details>
 
 ## Privacy
 
-Ferry requires no accounts, puts no servers of ours between your Macs, and includes no analytics or tracking. All traffic between your Macs is encrypted with TLS, and pairing keys stay on your Mac in files readable only by your user account. [Read the full privacy policy →](PRIVACY.md)
+Paperboat requires no accounts, puts no servers of ours between your Macs, and includes no analytics or tracking. All traffic between your Macs is encrypted with TLS, and pairing keys stay on your Mac in files readable only by your user account. [Read the full privacy policy →](PRIVACY.md)
 
 ## Developers
 
-Ferry is built with Swift; instructions on building from source, the project layout, and running the tests are in a separate document.
+Paperboat is built with Swift; instructions on building from source, the project layout, and running the tests are in a separate document.
 
 ```sh
 swift build          # compile everything
@@ -172,6 +180,6 @@ Scripts/build.sh     # build and sign the apps into build/
 
 ## License
 
-Ferry is free software under the [GNU General Public License, version 3](LICENSE).
+Paperboat is free software under the [GNU General Public License, version 3](LICENSE).
 
-<sub>Mac, macOS, and App Store are trademarks of Apple Inc. Tailscale and BlackHole belong to their respective owners. Ferry is not affiliated with them.</sub>
+<sub>Mac, macOS, and App Store are trademarks of Apple Inc. Tailscale and BlackHole belong to their respective owners. Paperboat is not affiliated with them.</sub>

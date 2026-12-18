@@ -2,7 +2,7 @@
 
 # Privacy
 
-Ferry collects no information about you. Its apps have no accounts, send nothing to us and contain no analytics or tracking. This policy says what they keep, and where.
+Paperboat collects no information about you. Its apps have no accounts, send nothing to us and contain no analytics or tracking. This policy says what they keep, and where.
 
 <sub>Updated 10 December 2026</sub>
 
@@ -12,25 +12,25 @@ Your devices connect to each other, over your local network or over Tailscale. N
 
 The first time, two devices are paired: both show the same six-digit code, and you allow the pairing on the Mac that has the windows. After that, everything they send each other is encrypted with TLS: the picture, sound, clicks, keys, the clipboard, the microphone and the files you drop on a window.
 
-Ferry Host announces itself on your local network under its Mac's name, so that Ferry can find it. Paired devices know each other's names.
+Paperboat Host announces itself on your local network under its Mac's name, so that Paperboat can find it. Paired devices know each other's names.
 
 ## What stays on your devices
 
-- Pairing keys are files in `~/Library/Application Support/Ferry` that only your user account can read.
+- Pairing keys are files in `~/Library/Application Support/Paperboat` that only your user account can read.
 - Settings and the apps' logs also stay on the device. The apps never send them anywhere.
 - Files you drop on a window from the other Mac are saved in the Downloads folder of the Mac that has the windows, and stay there until you remove them.
 
 ## Permissions
 
-macOS asks you before Ferry can use any of these. Each is used only for what is listed here.
+macOS asks you before Paperboat can use any of these. Each is used only for what is listed here.
 
-- **Screen & System Audio Recording, Ferry Host:** to capture the windows you bring over, and the sound of their apps.
-- **Accessibility, Ferry Host:** to move those windows and to pass your clicks, scrolling and keys to their apps.
+- **Screen & System Audio Recording, Paperboat Host:** to capture the windows you bring over, and the sound of their apps.
+- **Accessibility, Paperboat Host:** to move those windows and to pass your clicks, scrolling and keys to their apps.
 - **Local Network, all apps:** to find your other devices and connect to them.
-- **Microphone, Ferry:** so that apps on the other Mac can use this Mac's microphone. Ferry turns the microphone on only while one of those apps is recording, and the sound goes only to your other Mac. You can switch this off in the Ferry menu.
+- **Microphone, Paperboat:** so that apps on the other Mac can use this Mac's microphone. Paperboat turns the microphone on only while one of those apps is recording, and the sound goes only to your other Mac. You can switch this off in the Paperboat menu.
 
-To reach a Mac on another network, Ferry can use Tailscale, if you install it. Tailscale is a separate service with its own privacy policy. Ferry's connections stay encrypted with TLS when they pass through it.
+To reach a Mac on another network, Paperboat can use Tailscale, if you install it. Tailscale is a separate service with its own privacy policy. Paperboat's connections stay encrypted with TLS when they pass through it.
 
 ## Changes and questions
 
-If this policy changes, this file will change with it, along with the date at the top. To ask about it, [open an issue on GitHub](https://github.com/JunJayDev/ferry/issues).
+If this policy changes, this file will change with it, along with the date at the top. To ask about it, [open an issue on GitHub](https://github.com/JunJayDev/paperboat/issues).

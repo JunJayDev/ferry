@@ -1,4 +1,4 @@
-// The README's screenshot of one of Ferry's windows: the window's picture
+// The README's screenshot of one of Paperboat's windows: the window's picture
 // from the first-use test, 568 points wide on a 640 wide transparent canvas,
 // with a soft shadow under it (Scripts/readme-shots.sh).
 //

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Several devices and several Macs at once, against FerryMock processes on
-# this Mac (Tests/FerryClientKitTests/MockScenarioTests.swift): one device
+# Several devices and several Macs at once, against PaperboatMock processes on
+# this Mac (Tests/PaperboatClientKitTests/MockScenarioTests.swift): one device
 # with two Macs, two devices on one Mac, a window taken by the later device,
 # an older client losing its window, a fifth device turned away, a made-up
 # proof hung up on, input left out while another device drags, and the mock
@@ -16,6 +16,6 @@ cd "$(dirname "$0")/.."
 LOGS=${1:-build/evidence/scenarios}
 mkdir -p "$LOGS"
 case "$LOGS" in /*) ;; *) LOGS="$PWD/$LOGS" ;; esac
-swift build --product FerryMock > /dev/null
-FERRY_SCENARIOS=1 FERRY_SCENARIO_LOGS="$LOGS" swift test --filter MockScenarioTests 2>&1 \
+swift build --product PaperboatMock > /dev/null
+PAPERBOAT_SCENARIOS=1 PAPERBOAT_SCENARIO_LOGS="$LOGS" swift test --filter MockScenarioTests 2>&1 \
     | grep -E "error:|passed \(|failed \(|Executed [0-9]+ tests" | sort -u

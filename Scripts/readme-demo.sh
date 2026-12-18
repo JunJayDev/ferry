@@ -1,17 +1,17 @@
 #!/bin/bash
 # Makes the README's animation, public/.github/assets/demo-{light,dark}.gif:
-# two screens, one behind the other, the Mac mini running Ferry Host behind
-# and this Mac with Ferry in front, from pictures of the real client on this
+# two screens, one behind the other, the Mac mini running Paperboat Host behind
+# and this Mac with Paperboat in front, from pictures of the real client on this
 # Mac and of the mock host's windows: no second Mac, nothing of the screen but
-# Ferry's own windows. Both READMEs use the same English animation.
+# Paperboat's own windows. Both READMEs use the same English animation.
 #
 #   Scripts/readme-demo.sh [work-dir]          default build/readme-demo
 #
 # For each appearance, Scripts/mock-test.sh runs the client in English
-# against the mock host's demo windows (FerryMock --demo) through
+# against the mock host's demo windows (PaperboatMock --demo) through
 # Scripts/readme-demo.json, which takes pictures of the window list, the
 # fetched windows and the bar (the "shots" step) and notes the menus. The
-# client's windows show on this Mac's screen meanwhile. FerryMock
+# client's windows show on this Mac's screen meanwhile. PaperboatMock
 # --demo-pictures writes the same demo windows' pictures and menus into
 # <work-dir>/<appearance>/mini/ for the Mac mini's own screen.
 # Scripts/readme-demo.swift then draws both desktops around those pictures
@@ -30,10 +30,10 @@ swiftc -O -o "$WORK/readme-demo" Scripts/readme-demo.swift
 for appearance in light dark; do
     dir="$WORK/$appearance"
     mkdir -p "$dir"
-    FERRY_CLIENT_ARGS="--appearance $appearance -AppleLanguages (en)" \
+    PAPERBOAT_CLIENT_ARGS="--appearance $appearance -AppleLanguages (en)" \
         Scripts/mock-test.sh Scripts/readme-demo.json "$dir" --demo --appearance "$appearance" > /dev/null
-    "$BIN/FerryMock" --demo-pictures "$dir/mini" --appearance "$appearance"
-    "$WORK/readme-demo" "$dir" "$dir/frames" "$appearance" build/Ferry.app
+    "$BIN/PaperboatMock" --demo-pictures "$dir/mini" --appearance "$appearance"
+    "$WORK/readme-demo" "$dir" "$dir/frames" "$appearance" build/Paperboat.app
     gif="public/.github/assets/demo-$appearance.gif"
     # Ordered dithering keeps what does not move the same from frame to
     # frame, so only what changes is stored again.

@@ -31,22 +31,22 @@ PORT_A=27440
 PORT_B=27442
 PORT_C=27444
 BIN=$(swift build -c release --show-bin-path)
-APP=$(Scripts/test-bundle.sh build/Ferry.app "$DUMP/app" com.whyeung.ferry.test)
+APP=$(Scripts/test-bundle.sh build/Paperboat.app "$DUMP/app" com.whyeung.ferry.test)
 mkdir -p "$DUMP/home" "$DUMP/state-a" "$DUMP/state-b" "$DUMP/state-c"
 
-"$BIN/FerryMock" --port "$PORT_A" --name "Mock A" --state "$DUMP/state-a" > "$DUMP/mock-a.log" 2>&1 &
+"$BIN/PaperboatMock" --port "$PORT_A" --name "Mock A" --state "$DUMP/state-a" > "$DUMP/mock-a.log" 2>&1 &
 MOCK_A=$!
-"$BIN/FerryMock" --port "$PORT_B" --name "Mock B" --state "$DUMP/state-b" > "$DUMP/mock-b.log" 2>&1 &
+"$BIN/PaperboatMock" --port "$PORT_B" --name "Mock B" --state "$DUMP/state-b" > "$DUMP/mock-b.log" 2>&1 &
 MOCK_B=$!
-"$BIN/FerryMock" --port "$PORT_C" --name "Mock C" --state "$DUMP/state-c" > "$DUMP/mock-c.log" 2>&1 &
+"$BIN/PaperboatMock" --port "$PORT_C" --name "Mock C" --state "$DUMP/state-c" > "$DUMP/mock-c.log" 2>&1 &
 MOCK_C=$!
 CLIENT=
 trap 'kill $MOCK_A $MOCK_B $MOCK_C $CLIENT 2>/dev/null || true' EXIT
 sleep 1.5
 
-CFFIXED_USER_HOME="$DUMP/home" "$APP/Contents/MacOS/Ferry" \
+CFFIXED_USER_HOME="$DUMP/home" "$APP/Contents/MacOS/Paperboat" \
     --host localhost --port "$PORT_A" --host 127.0.0.1 --port "$PORT_B" --dump "$DUMP" \
-    --script "$SCRIPT" --pair --quit-after 120 --mute --quiet ${FERRY_CLIENT_ARGS:-} >/dev/null 2>&1 &
+    --script "$SCRIPT" --pair --quit-after 120 --mute --quiet ${PAPERBOAT_CLIENT_ARGS:-} >/dev/null 2>&1 &
 CLIENT=$!
 
 # <file> <seconds>: whether the client wrote it in time.
@@ -66,7 +66,7 @@ if wait_for both.json 60; then
     wait "$MOCK_B" 2>/dev/null || true
     if wait_for b-down.json 40; then
         echo "$(date +%T) starting Mock B again" | tee -a "$DUMP/events.log"
-        "$BIN/FerryMock" --port "$PORT_B" --name "Mock B" --state "$DUMP/state-b" >> "$DUMP/mock-b.log" 2>&1 &
+        "$BIN/PaperboatMock" --port "$PORT_B" --name "Mock B" --state "$DUMP/state-b" >> "$DUMP/mock-b.log" 2>&1 &
         MOCK_B=$!
     else
         echo "the client never dumped b-down" | tee -a "$DUMP/events.log"

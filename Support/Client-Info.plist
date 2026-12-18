@@ -3,20 +3,20 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key><string>com.whyeung.ferry</string>
-	<key>CFBundleName</key><string>Ferry</string>
-	<key>CFBundleDisplayName</key><string>Ferry</string>
-	<key>CFBundleExecutable</key><string>Ferry</string>
+	<key>CFBundleName</key><string>Paperboat</string>
+	<key>CFBundleDisplayName</key><string>Paperboat</string>
+	<key>CFBundleExecutable</key><string>Paperboat</string>
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
 	<key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string><string>zh-Hant</string></array>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleIconFile</key><string>Ferry</string>
+	<key>CFBundleIconFile</key><string>Paperboat</string>
 	<key>CFBundleShortVersionString</key><string>0.2.0</string>
 	<key>CFBundleVersion</key><string>2</string>
 	<key>LSMinimumSystemVersion</key><string>15.0</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
-	<key>NSMicrophoneUsageDescription</key><string>When an app on the other Mac records, Ferry sends it this Mac's microphone.</string>
-	<key>NSLocalNetworkUsageDescription</key><string>Ferry connects to Ferry Host on another Mac on your network to show its windows here.</string>
+	<key>NSMicrophoneUsageDescription</key><string>When an app on the other Mac records, Paperboat sends it this Mac's microphone.</string>
+	<key>NSLocalNetworkUsageDescription</key><string>Paperboat connects to Paperboat Host on another Mac on your network to show its windows here.</string>
 	<key>NSBonjourServices</key><array><string>_ferry._tcp</string></array>
 </dict>
 </plist>

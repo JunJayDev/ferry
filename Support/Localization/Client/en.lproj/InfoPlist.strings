@@ -1,2 +1,2 @@
-"NSMicrophoneUsageDescription" = "When an app on the other Mac records, Ferry sends it this Mac's microphone.";
-"NSLocalNetworkUsageDescription" = "Ferry connects to Ferry Host on another Mac on your network to show its windows here.";
+"NSMicrophoneUsageDescription" = "When an app on the other Mac records, Paperboat sends it this Mac's microphone.";
+"NSLocalNetworkUsageDescription" = "Paperboat connects to Paperboat Host on another Mac on your network to show its windows here.";
