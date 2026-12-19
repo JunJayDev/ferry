@@ -77,10 +77,13 @@ public struct Hello: Codable {
     /// `WindowInfo.elsewhere`: a host serving several devices at once tells
     /// it so instead of with a notice.
     public var multiDevice: Bool?
+    /// True when the client takes files from the host: `copiedFiles`,
+    /// `sendingFiles`, `sendingFailed` and `.file` frames toward it.
+    public var hostFiles: Bool?
 
     public init(version: Int, clientName: String, language: String? = Language.code, handOver: Bool? = nil,
                 displays: [String]? = nil, video: VideoLimits? = nil, device: String? = nil,
-                multiDevice: Bool? = nil) {
+                multiDevice: Bool? = nil, hostFiles: Bool? = nil) {
         self.version = version
         self.clientName = clientName
         self.language = language
@@ -89,6 +92,7 @@ public struct Hello: Codable {
         self.video = video
         self.device = device
         self.multiDevice = multiDevice
+        self.hostFiles = hostFiles
     }
 }
 
@@ -335,6 +339,10 @@ public enum ClientMessage: Codable {
     /// Files let go on a window; their bytes follow in `.file` frames. Only
     /// for a host whose `Welcome` says `files`.
     case dropFiles(FileDrop)
+    /// Send the files of this `copiedFiles`: the host answers with
+    /// `sendingFiles`, the files' bytes in `.file` frames, or `sendingFailed`.
+    /// Only to a host whose `Welcome.sendsFiles` is true.
+    case fetchCopiedFiles(id: UInt32)
     case ping(id: UInt32, clientTime: Double)
     /// The pointer left or came onto this Mac at a left or right edge, for
     /// the host to learn which side this Mac is on. Sent only to a host
@@ -373,10 +381,16 @@ public struct Welcome: Codable {
     /// may take one of this client's windows (`windowTaken`), and the window
     /// list says which windows are on another device (`WindowInfo.elsewhere`).
     public var multiDevice: Bool?
+    /// True when the host tells a client whose `Hello.hostFiles` is true of
+    /// the files copied there (`copiedFiles`), sends them when asked
+    /// (`fetchCopiedFiles`), and takes files only to be saved
+    /// (`FileDrop.saveOnly`).
+    public var sendsFiles: Bool?
 
     public init(version: Int, hostName: String, screenRecording: Bool, accessibility: Bool,
                 tailscaleAddress: String? = nil, appIcons: Bool? = nil, desktop: Bool? = nil, handOver: Bool? = nil,
-                apps: Bool? = nil, videoLimits: Bool? = nil, files: Bool? = nil, multiDevice: Bool? = nil) {
+                apps: Bool? = nil, videoLimits: Bool? = nil, files: Bool? = nil, multiDevice: Bool? = nil,
+                sendsFiles: Bool? = nil) {
         self.version = version
         self.hostName = hostName
         self.screenRecording = screenRecording
@@ -389,6 +403,7 @@ public struct Welcome: Codable {
         self.videoLimits = videoLimits
         self.files = files
         self.multiDevice = multiDevice
+        self.sendsFiles = sendsFiles
     }
 }
 
@@ -828,6 +843,16 @@ public enum HostMessage: Codable {
     case handOver(HandOver)
     /// How a `dropFiles` went.
     case filesDropped(FileDropResult)
+    /// What the client's user copied on the host, when it is files (or no
+    /// longer is: no files). Sent only to clients whose `Hello.hostFiles` is
+    /// true.
+    case copiedFiles(CopiedFiles)
+    /// The answer to `fetchCopiedFiles`: the files as they are now, whose
+    /// bytes follow in `.file` frames under this drop's id.
+    case sendingFiles(FileDrop)
+    /// The files of `fetchCopiedFiles` could not be (all) read; any bytes
+    /// of them already sent are to be thrown away.
+    case sendingFailed(id: UInt32)
     /// Another device fetched one of this client's windows. Sent only to
     /// clients whose `Hello.multiDevice` is true; others get a `notice`.
     case windowTaken(WindowTaken)

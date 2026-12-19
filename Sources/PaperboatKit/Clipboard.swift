@@ -6,7 +6,8 @@ import AppKit
 /// Reading and writing the general pasteboard as `ClipboardContent`.
 ///
 /// Text, styled text and images cross. Files do not: a file reference from
-/// one Mac means nothing on the other. Anything a password manager marked as
+/// one Mac means nothing on the other (their bytes are sent on request:
+/// `copiedFiles`). Anything a password manager marked as
 /// secret or short-lived stays where it is.
 public enum Clipboard {
     private static let carried: [NSPasteboard.PasteboardType] = [.string, .rtf, .html, .png, .tiff]
@@ -41,6 +42,16 @@ public enum Clipboard {
         }
         guard !items.isEmpty, total <= maxBytes else { return nil }
         return ClipboardContent(items: items)
+    }
+
+    /// The files on the pasteboard (Finder's Copy), folders left out; empty
+    /// when it holds no files, or something marked secret.
+    public static func copiedFiles() -> [URL] {
+        let pasteboard = NSPasteboard.general
+        let types = pasteboard.types ?? []
+        guard types.contains(.fileURL), !types.contains(where: { secretMarkers.contains($0.rawValue) }) else { return [] }
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return urls.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
     }
 
     /// Replaces the pasteboard's contents and returns its new change count.

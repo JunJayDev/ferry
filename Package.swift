@@ -19,7 +19,13 @@ let package = Package(
         .target(name: "PaperboatClientKit", dependencies: ["PaperboatKit"]),
         // Runs on the Mac that owns the windows: Paperboat Host, which Paperboat
         // carries inside its bundle and starts once sharing is on.
-        .executableTarget(name: "PaperboatHost", dependencies: ["PaperboatKit", "PaperboatPrivate"]),
+        // PeerTalk's USB hub (github.com/rsms/peertalk, MIT, unchanged; see its
+        // README.md): how a Mac reaches a port on an iPhone or iPad connected
+        // by cable, through usbmuxd.
+        .target(name: "PeerTalkUSB", exclude: ["LICENSE.txt", "README.md"], publicHeadersPath: "include"),
+        // The Mac's end of a cable to an iPhone or iPad, in Paperboat Host and the mock.
+        .target(name: "PaperboatWired", dependencies: ["PaperboatKit", "PeerTalkUSB"]),
+        .executableTarget(name: "PaperboatHost", dependencies: ["PaperboatKit", "PaperboatPrivate", "PaperboatWired"]),
         // Runs on the Mac you sit at.
         .executableTarget(name: "Paperboat", dependencies: ["PaperboatKit", "PaperboatClientKit", sparkle]),
         // One icon in the Dock for one remote app; started by Paperboat, which
@@ -27,11 +33,12 @@ let package = Package(
         .executableTarget(name: "PaperboatDockTile"),
         // A stand-in for a host that needs no second Mac and no permissions:
         // made-up windows that draw what they are sent.
-        .executableTarget(name: "PaperboatMock", dependencies: ["PaperboatKit"]),
+        .executableTarget(name: "PaperboatMock", dependencies: ["PaperboatKit", "PaperboatWired"]),
         // Test target app: shows a known picture and logs every event it receives.
         .executableTarget(name: "PaperboatProbe", dependencies: ["PaperboatKit"]),
         .testTarget(name: "PaperboatKitTests", dependencies: ["PaperboatKit"]),
         .testTarget(name: "PaperboatClientKitTests", dependencies: ["PaperboatClientKit"]),
+        .testTarget(name: "PaperboatWiredTests", dependencies: ["PaperboatWired", "PaperboatClientKit"]),
     ],
     swiftLanguageModes: [.v5]
 )

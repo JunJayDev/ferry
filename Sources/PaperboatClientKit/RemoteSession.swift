@@ -99,6 +99,24 @@ public final class RemoteSession {
     public var onWindowTaken: ((WindowTaken) -> Void)?
     /// Main queue: the host takes dropped files.
     public private(set) var takesFiles = false
+    /// Main queue: the host names the files copied there and sends them
+    /// (`fetchCopiedFiles`), and takes files only to be saved
+    /// (`sendFiles(saveOnly:)`). Only for a hello that says `hostFiles`.
+    public private(set) var sendsFiles = false
+    /// Files copied on the host by this client's user (none: what is copied
+    /// there now is not files).
+    public var onCopiedFiles: ((CopiedFiles) -> Void)?
+    /// Files coming from the host, and where they go.
+    private lazy var intake = makeIntake()
+    private let fetchLock = NSLock()
+    private var fetchFolders: [UInt32: URL] = [:]
+    /// Main queue: who waits for the files of a `fetchCopiedFiles`.
+    private var fetches: [UInt32: Fetch] = [:]
+    private struct Fetch {
+        var total = 1
+        let progress: (Double) -> Void
+        let done: ([URL]?) -> Void
+    }
     /// The host's virtual microphone and who records from it. A host older
     /// than version 5 never says.
     public var onMicrophone: ((MicrophoneState) -> Void)?
@@ -136,6 +154,9 @@ public final class RemoteSession {
     public init(host: String, port: UInt16 = Paperboat.defaultPort) {
         self.host = host
         self.port = port
+        // Made here, before any connection: a lazy property is not safe to
+        // make first from the connection's queue and the main queue at once.
+        _ = intake
     }
 
     /// `key` is the pairing key for this host, or the Scripts/deploy.sh
@@ -178,6 +199,8 @@ public final class RemoteSession {
             Log.info("net: closed\(error.map { " (\($0))" } ?? "")")
             self.pingTimer?.cancel()
             self.pingTimer = nil
+            self.intake.cancelAll()
+            DispatchQueue.main.async { for id in Array(self.fetches.keys) { self.endFetch(id, with: nil) } }
             guard !self.finished else { return }
             let said = self.welcomed ? nil : self.refused
             // An orderly close in answer to the hello is a refusal even when
@@ -273,7 +296,7 @@ public final class RemoteSession {
         case .audio:
             if let (header, samples) = AudioFrameHeader.decode(data) { audio?.receive(header, samples) }
         case .file:
-            break
+            if let (header, bytes) = FileChunkHeader.decode(data) { intake.receive(header, bytes) }
         case .control:
             do {
                 handle(try JSONDecoder().decode(HostMessage.self, from: data))
@@ -297,6 +320,7 @@ public final class RemoteSession {
             Log.info("net: welcome from \(welcome.hostName)")
             DispatchQueue.main.async {
                 self.takesFiles = welcome.files == true
+                self.sendsFiles = welcome.sendsFiles == true
                 self.onState?(.ready(welcome))
             }
         case .stage(let stage):
@@ -358,6 +382,19 @@ public final class RemoteSession {
         case .windowTaken(let taken):
             Log.info("net: \(taken.by) took window \(taken.windowID)")
             DispatchQueue.main.async { self.onWindowTaken?(taken) }
+        case .copiedFiles(let copied):
+            Log.info("net: \(copied.files.count) files copied on the host (\(copied.id))")
+            DispatchQueue.main.async { self.onCopiedFiles?(copied) }
+        case .sendingFiles(let drop):
+            let wanted = fetchLock.withLock { fetchFolders[drop.id] != nil }
+            guard wanted else { return Log.error("net: files \(drop.id) sent unasked") }
+            Log.info("net: files \(drop.id) coming: \(drop.files.count), \(drop.totalSize) bytes")
+            DispatchQueue.main.async { self.fetches[drop.id]?.total = max(drop.totalSize, 1) }
+            intake.begin(drop)
+        case .sendingFailed(let id):
+            Log.error("net: the host could not send files \(id)")
+            intake.cancel(id)
+            DispatchQueue.main.async { self.endFetch(id, with: nil) }
         }
     }
 
@@ -453,62 +490,66 @@ extension RemoteSession {
     /// connection ended. The host's answer arrives at `onFilesDropped`.
     /// Returns the drop's id, or nil when there was nothing to send.
     @discardableResult
-    public func sendFiles(_ files: [OutgoingFile], at point: CGPoint,
+    public func sendFiles(_ files: [OutgoingFile], at point: CGPoint, saveOnly: Bool = false,
                           progress: @escaping (Double) -> Void = { _ in },
                           sent: @escaping (Bool) -> Void = { _ in }) -> UInt32? {
-        guard let connection else { return nil }
+        guard let connection, !saveOnly || sendsFiles else { return nil }
         let sizes = files.map { (try? $0.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil }
         guard !files.isEmpty, files.count <= FileDrop.maxFiles, sizes.allSatisfy({ $0 != nil }) else { return nil }
         let id = UInt32.random(in: 1...UInt32.max)
         let drop = FileDrop(id: id, x: point.x, y: point.y,
-                            files: zip(files, sizes).map { FileDrop.File(name: FileDrop.safeName($0.name), size: $1 ?? 0) })
+                            files: zip(files, sizes).map { FileDrop.File(name: FileDrop.safeName($0.name), size: $1 ?? 0) },
+                            saveOnly: saveOnly ? true : nil)
         guard drop.totalSize <= FileDrop.limit else { return nil }
         send(.dropFiles(drop))
-        Log.info("net: drop \(id): \(files.count) files, \(drop.totalSize) bytes at \(point)")
-        let total = max(drop.totalSize, 1)
-        Self.fileQueue.async {
-            // Two pieces at most on their way: what is sent next waits for
-            // the one before the last to leave.
-            // (Made empty and filled: one made with a count may not go away
-            // below that count, as it would if the link ended mid-file.)
-            let window = DispatchSemaphore(value: 0)
-            window.signal()
-            window.signal()
-            var done = 0
-            var lastReport = 0.0
-            func finish(_ ok: Bool) { DispatchQueue.main.async { sent(ok) } }
-            // An empty file needs no bytes: the host has it from the list.
-            for (index, file) in files.enumerated() where drop.files[index].size > 0 {
-                guard let handle = try? FileHandle(forReadingFrom: file.url) else { return finish(false) }
-                defer { try? handle.close() }
-                let size = drop.files[index].size
-                var offset = 0
-                while offset < size {
-                    while window.wait(timeout: .now() + 0.5) == .timedOut {
-                        if connection.isClosed { return finish(false) }
-                    }
-                    if connection.isClosed { return finish(false) }
-                    // Exactly the size announced, even if the file has changed since.
-                    guard let bytes = try? handle.read(upToCount: min(FileChunkHeader.chunk, size - offset)),
-                          !bytes.isEmpty else { return finish(false) }
-                    let header = FileChunkHeader(drop: id, file: UInt16(index), offset: UInt64(offset))
-                    connection.send(.file, header.encoded(with: bytes)) { window.signal() }
-                    offset += bytes.count
-                    done += bytes.count
-                    let now = uptime()
-                    if now - lastReport > 0.1 {
-                        lastReport = now
-                        let share = Double(done) / Double(total)
-                        DispatchQueue.main.async { progress(share) }
-                    }
-                }
-            }
-            DispatchQueue.main.async { progress(1) }
-            finish(true)
-        }
+        Log.info("net: drop \(id): \(files.count) files, \(drop.totalSize) bytes \(saveOnly ? "to save" : "at \(point)")")
+        FileSender.send(files.map(\.url), as: drop, over: connection, progress: progress, sent: sent)
         return id
     }
+}
 
-    private static let fileQueue = DispatchQueue(label: "paperboat.client.files", qos: .utility)
+// MARK: - Files copied on the host
+
+extension RemoteSession {
+    /// Asks for the files of `copied`, for a host that `sendsFiles`. They
+    /// arrive in `folder` (made if need be), under their own names. Main
+    /// queue: `progress` (0 to 1) now and then, then `done` once, with the
+    /// files, or nil when they could not all come.
+    public func fetchCopiedFiles(_ copied: CopiedFiles, into folder: URL,
+                                 progress: @escaping (Double) -> Void, done: @escaping ([URL]?) -> Void) {
+        guard sendsFiles, connection != nil, !copied.files.isEmpty, fetches[copied.id] == nil else { return done(nil) }
+        fetches[copied.id] = Fetch(total: max(copied.totalSize, 1), progress: progress, done: done)
+        fetchLock.withLock { fetchFolders[copied.id] = folder }
+        send(.fetchCopiedFiles(id: copied.id))
+        Log.info("net: asked for copied files \(copied.id)")
+    }
+
+    private func makeIntake() -> FileIntake {
+        let intake = FileIntake(label: "paperboat.client.files.in") { [weak self] drop in
+            self?.fetchLock.withLock { self?.fetchFolders[drop.id] }
+                ?? FileManager.default.temporaryDirectory.appendingPathComponent("Received", isDirectory: true)
+        }
+        intake.onProgress = { [weak self] drop, bytes in
+            DispatchQueue.main.async {
+                guard let fetch = self?.fetches[drop.id] else { return }
+                fetch.progress(min(Double(bytes) / Double(fetch.total), 1))
+            }
+        }
+        intake.onComplete = { [weak self] drop, urls in
+            DispatchQueue.main.async { self?.endFetch(drop.id, with: urls) }
+        }
+        intake.onFailed = { [weak self] drop in
+            DispatchQueue.main.async { self?.endFetch(drop.id, with: nil) }
+        }
+        return intake
+    }
+
+    /// Main queue.
+    private func endFetch(_ id: UInt32, with urls: [URL]?) {
+        fetchLock.withLock { _ = fetchFolders.removeValue(forKey: id) }
+        guard let fetch = fetches.removeValue(forKey: id) else { return }
+        Log.info("net: copied files \(id) \(urls == nil ? "did not come" : "are in")")
+        fetch.done(urls)
+    }
 }
 

@@ -87,8 +87,8 @@ final class Session {
     // The preview request normally follows listWindows on the same connection.
     // Reuse that scan on windowQueue instead of asking every app twice.
     private var recentCatalog: (time: Double, ids: [CGWindowID])?
-    /// Files the client drops on a window.
-    private let files = FileReceiver()
+    /// Files the client drops on a window or sends to be saved.
+    private let files = FileReceiver.make()
     /// Plays the client's microphone to this Mac's apps.
     private let microphone: VirtualMicrophone
     /// The client understands `HostMessage.microphone`, and has been told
@@ -123,6 +123,11 @@ final class Session {
     private var clipboardApplied = -1
     /// The content last received from or sent to the client.
     private var clipboardDigest: Data?
+    /// The client takes files from here (`Hello.hostFiles`). Main queue.
+    private var takesHostFiles = false
+    /// The files last copied by the client's user, as the client was told
+    /// of them (`copiedFiles`). Main queue.
+    private var copied: (id: UInt32, urls: [URL])?
 
     /// All called on the main queue.
     var onHello: ((Hello) -> Void)?
@@ -589,6 +594,8 @@ final class Session {
             }
         case .dropFiles(let drop):
             files.begin(drop)
+        case .fetchCopiedFiles(let id):
+            DispatchQueue.main.async { self.sendCopiedFiles(id) }
         case .ping(let id, let clientTime):
             connection.send(HostMessage.pong(id: id, clientTime: clientTime, hostTime: uptime()))
         case .crossing(let crossing):
@@ -604,6 +611,10 @@ final class Session {
     /// Called on the receiver's queue.
     private func dropFiles(_ drop: FileDrop, _ urls: [URL]) {
         queue.async {
+            guard drop.saveOnly != true else {
+                Log.info("files: \(drop.id): saved in Downloads, as sent")
+                return self.connection.send(HostMessage.filesDropped(FileDropResult(id: drop.id, saved: true, taken: false)))
+            }
             guard !self.ended, let stage = self.active?.stage else {
                 return self.connection.send(HostMessage.filesDropped(FileDropResult(id: drop.id, saved: true, taken: false)))
             }
@@ -691,13 +702,48 @@ final class Session {
         guard count != clipboardSeen else { return }
         clipboardSeen = count
         // Copied by whoever has the keyboard: their device gets it.
-        guard count != clipboardApplied, uptime() - lastInput < 3, HostShared.host.atKeyboard(self),
-              let content = Clipboard.read() else { return }
+        guard count != clipboardApplied, uptime() - lastInput < 3, HostShared.host.atKeyboard(self) else { return }
+        if takesHostFiles { tellCopiedFiles() }
+        guard let content = Clipboard.read() else { return }
         let digest = content.digest
         guard digest != clipboardDigest else { return }
         clipboardDigest = digest
         connection.send(HostMessage.clipboard(content))
         Log.info("clipboard: sent \(content.items.keys.sorted()) to the client")
+    }
+
+    /// Main queue. Files copied in Finder are named to the client, which may
+    /// fetch them; their bytes go only when it asks.
+    private func tellCopiedFiles() {
+        let urls = Clipboard.copiedFiles()
+        guard !urls.isEmpty || copied != nil else { return }
+        guard let files = FileSender.list(urls), !files.isEmpty else {
+            copied = nil
+            return connection.send(HostMessage.copiedFiles(CopiedFiles(id: 0, files: [])))
+        }
+        let id = UInt32.random(in: 1...UInt32.max)
+        copied = (id, urls)
+        connection.send(HostMessage.copiedFiles(CopiedFiles(id: id, files: files)))
+        Log.info("files: \(files.count) copied files named to the client (\(id))")
+    }
+
+    /// Main queue. The answer to `fetchCopiedFiles`: the files as they are
+    /// now, then their bytes.
+    private func sendCopiedFiles(_ id: UInt32) {
+        guard let copied, copied.id == id, let files = FileSender.list(copied.urls), !files.isEmpty else {
+            Log.error("files: copied files \(id) asked for, but they are gone")
+            return connection.send(HostMessage.sendingFailed(id: id))
+        }
+        let drop = FileDrop(id: id, x: 0, y: 0, files: files)
+        guard drop.totalSize <= FileDrop.limit, files.count <= FileDrop.maxFiles else {
+            return connection.send(HostMessage.sendingFailed(id: id))
+        }
+        connection.send(HostMessage.sendingFiles(drop))
+        Log.info("files: sending \(files.count) copied files, \(drop.totalSize) bytes (\(id))")
+        FileSender.send(copied.urls, as: drop, over: connection) { [weak self] ok in
+            Log.info("files: copied files \(id) \(ok ? "sent" : "not sent")")
+            if !ok { self?.connection.send(HostMessage.sendingFailed(id: id)) }
+        }
     }
 
     /// A notice for the client, in its language.
@@ -709,6 +755,7 @@ final class Session {
         clientName = hello.clientName
         clientVersion = hello.version
         multiDevice = hello.multiDevice == true
+        takesHostFiles = hello.hostFiles == true
         let name = hello.clientName
         queue.async { self.label = name }
         peerLock.withLock { peerName = name }
@@ -737,7 +784,7 @@ final class Session {
             screenRecording: Permissions.screenRecording,
             accessibility: Permissions.accessibility,
             tailscaleAddress: RemoteAccess.tailscaleAddress, appIcons: true, desktop: true, handOver: true, apps: true,
-            videoLimits: true, files: true, multiDevice: true)))
+            videoLimits: true, files: true, multiDevice: true, sendsFiles: true)))
         HostShared.host.register(self)
         // Who has the microphone may have changed: the one that came last
         // has it while nobody types.

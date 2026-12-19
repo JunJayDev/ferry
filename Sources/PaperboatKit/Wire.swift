@@ -34,7 +34,8 @@ public enum FrameKind: UInt8 {
     /// remote apps' sound toward the client, the client's microphone toward
     /// the host.
     case audio = 4
-    /// `FileChunkHeader` followed by part of a dropped file, toward the host.
+    /// `FileChunkHeader` followed by part of a file: one dropped on the
+    /// client toward the host, one copied on the host toward the client.
     case file = 5
 }
 

@@ -1,6 +1,7 @@
 import AppKit
 import CoreVideo
 import PaperboatKit
+import PaperboatWired
 import Network
 
 // A stand-in for Paperboat Host: made-up windows that draw what they are sent.
@@ -55,6 +56,17 @@ import Network
 //   --move-reply early|late|refused
 //                             simulate a move refusal before or after a
 //                             successful move, or a genuinely refused move
+//   --wired-direct <port>     as Paperboat Host does for an iPhone or iPad
+//                             connected by cable, but to the app in the iOS
+//                             simulator, which listens on this Mac's own
+//                             loopback at <port> (Paperboat.wiredPort, 7422)
+//   --wired                   the same through usbmuxd, to every iPhone and
+//                             iPad connected by cable
+//   --copied-files            Copy (⌘C or Edit › Copy) copies three made-up
+//                             files instead of text, for a client that takes
+//                             files: a note, a picture and 3 MB of counting
+//                             bytes (byte i is i % 251), made in the
+//                             temporary folder
 //
 // As a Mac on macOS 27 does while its display is captured:
 //
@@ -137,6 +149,10 @@ final class MockClient {
     var dialog: CGRect?
     /// Drops whose bytes are coming in, and how many of each file are in.
     var drops: [UInt32: (drop: FileDrop, received: [Int])] = [:]
+    /// It takes files from the host (`Hello.hostFiles`).
+    var hostFiles = false
+    /// The files it was last told were copied.
+    var copied: (id: UInt32, urls: [URL])?
     var desktopWatched = false
 
     init(_ connection: PaperboatConnection, hello: Hello, multiDevice: Bool) {
@@ -145,6 +161,7 @@ final class MockClient {
         self.connection = connection
         name = hello.clientName
         chinese = hello.language == "zh"
+        hostFiles = hello.hostFiles == true
         self.multiDevice = multiDevice
     }
 
@@ -153,7 +170,7 @@ final class MockClient {
 
 final class MockHost {
     private let queue = DispatchQueue.main
-    private let identity: DeviceIdentity
+    let identity: DeviceIdentity
     private let store: PairingStore
     private let listener: SessionListener
     private let pairing: PairingServer
@@ -164,6 +181,8 @@ final class MockHost {
     /// --single: as a host from before several devices: one device at a
     /// time, the newest replacing the one before, no `windowTaken`.
     var single = false
+    /// Copy copies made-up files (`--copied-files`).
+    var copiesFiles = false
     var firstFrameDelay = 0.0
     enum MoveReply: String { case early, late, refused }
     var moveReply: MoveReply?
@@ -404,7 +423,7 @@ final class MockHost {
     private func welcome(_ client: MockClient, _ hello: Hello) {
         client.send(.welcome(Welcome(version: Paperboat.protocolVersion, hostName: name, screenRecording: true,
                                      accessibility: true, tailscaleAddress: nil, appIcons: true, desktop: true, handOver: true, apps: true,
-                                     videoLimits: true, files: true, multiDevice: single ? nil : true)))
+                                     videoLimits: true, files: true, multiDevice: single ? nil : true, sendsFiles: true)))
         if let video = hello.video { print("mock: video limits \(video)") }
         soundClient = client
         sound.hello(client.connection, version: hello.version)
@@ -628,6 +647,7 @@ final class MockHost {
             guard key.down, let front = front(of: client) else { return }
             if key.keyCode == MacKey.delete, !windows[front].typed.isEmpty { windows[front].typed.removeLast() }
             if key.keyCode == MacKey.returnKey { windows[front].typed += "\n" }
+            if key.keyCode == 8, key.flags & KeyFlags.command.rawValue != 0, copiesFiles { copyFiles(for: client) }
             client.dirty = true
         case .requestMenus:
             guard let front = front(of: client).map({ windows[$0] }) else { return }
@@ -656,6 +676,8 @@ final class MockHost {
             print("mock: menu \(titles.joined(separator: " › ")) \(path)")
             guard let front = front(of: client), let frame = windows[front].frame else { return }
             switch titles.last {
+            case "Copy" where copiesFiles:
+                copyFiles(for: client)
             case "Copy":
                 client.send(.clipboard(ClipboardContent(items: ["public.utf8-plain-text": Data(windows[front].typed.utf8)])))
             case "Clear":
@@ -689,9 +711,21 @@ final class MockHost {
         case .audio(let enabled):
             print("mock: sound \(enabled ? "on" : "off") for \(client.name)")
             if soundClient === client { sound.remoteSoundWanted = enabled }
+        case .fetchCopiedFiles(let id):
+            guard let copied = client.copied, copied.id == id, let files = FileSender.list(copied.urls) else {
+                print("mock: copied files \(id) asked for, but there are none")
+                return client.send(.sendingFailed(id: id))
+            }
+            let drop = FileDrop(id: id, x: 0, y: 0, files: files)
+            print("mock: sending copied files \(id): \(drop.totalSize) bytes")
+            client.send(.sendingFiles(drop))
+            FileSender.send(copied.urls, as: drop, over: client.connection, callbacks: queue) { ok in
+                print("mock: copied files \(id) \(ok ? "sent" : "not sent")")
+                if !ok { client.send(.sendingFailed(id: id)) }
+            }
         case .dropFiles(let drop):
             let names = drop.files.map { "\($0.name) (\($0.size))" }.joined(separator: ", ")
-            print("mock: drop \(drop.id) at \(Int(drop.x)),\(Int(drop.y)): \(names)")
+            print("mock: drop \(drop.id) at \(Int(drop.x)),\(Int(drop.y))\(drop.saveOnly == true ? " to save only" : ""): \(names)")
             client.drops[drop.id] = (drop, Array(repeating: 0, count: drop.files.count))
             finishDropIfComplete(drop.id, of: client)
         case .videoDelay, .raw:
@@ -699,7 +733,34 @@ final class MockHost {
         }
     }
 
-    // MARK: Dropped files
+    // MARK: Files
+
+    /// What Copy copies with `--copied-files`: three made-up files, named to
+    /// a client that takes files.
+    private func copyFiles(for client: MockClient) {
+        guard client.hostFiles else { return print("mock: this client takes no files") }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("PaperboatMock-copied", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let note = folder.appendingPathComponent("Made-up Note.txt")
+        let picture = folder.appendingPathComponent("Made-up Picture.png")
+        let counting = folder.appendingPathComponent("Counting Bytes.bin")
+        try? Data("A made-up note from Paperboat Mock.\n".utf8).write(to: note)
+        let image = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { rect in
+            NSColor.systemTeal.setFill()
+            rect.fill()
+            return true
+        }
+        if let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            try? png.write(to: picture)
+        }
+        try? Data((0..<3_000_000).map { UInt8($0 % 251) }).write(to: counting)
+        let urls = [note, picture, counting]
+        guard let files = FileSender.list(urls) else { return print("mock: could not make the copied files") }
+        let id = UInt32.random(in: 1...UInt32.max)
+        client.copied = (id, urls)
+        print("mock: copied files \(id): \(files.map { "\($0.name) (\($0.size))" }.joined(separator: ", "))")
+        client.send(.copiedFiles(CopiedFiles(id: id, files: files)))
+    }
 
     /// Counts the bytes in: the mock keeps no files, but says what a host
     /// would, taken when the spot is on a window.
@@ -722,7 +783,7 @@ final class MockHost {
     private func finishDropIfComplete(_ id: UInt32, of client: MockClient) {
         guard let entry = client.drops[id], entry.received == entry.drop.files.map(\.size) else { return }
         client.drops[id] = nil
-        let taken = window(at: CGPoint(x: entry.drop.x, y: entry.drop.y), of: client) != nil
+        let taken = entry.drop.saveOnly != true && window(at: CGPoint(x: entry.drop.x, y: entry.drop.y), of: client) != nil
         print("mock: drop \(id): all \(entry.drop.totalSize) bytes in, \(taken ? "taken" : "not on a window")")
         client.send(.filesDropped(FileDropResult(id: id, saved: true, taken: taken)))
     }
@@ -1100,6 +1161,7 @@ do {
     host.pairDelay = option("--pair-delay").flatMap(Double.init) ?? 1
     host.pairingOnly = arguments.contains("--pairing-only")
     host.single = arguments.contains("--single")
+    host.copiesFiles = arguments.contains("--copied-files")
     host.firstFrameDelay = option("--first-frame-delay").flatMap(Double.init) ?? 0
     host.moveReply = option("--move-reply").flatMap(MockHost.MoveReply.init(rawValue:))
     host.handOvers = (option("--hand-over") ?? "").split(separator: ",").compactMap { item in
@@ -1110,6 +1172,13 @@ do {
     }
     host.start()
     sound.start()
+    let wiredRoute: WiredBridge.Route? = arguments.contains("--wired") ? .usb
+        : option("--wired-direct").flatMap(UInt16.init).map { .direct(address: "127.0.0.1", port: $0) }
+    let wired = wiredRoute.map {
+        WiredBridge(greeting: Wired.Greeting(id: host.identity.id, name: host.identity.name),
+                    sessionPort: port, pairingPort: port + 1, route: $0)
+    }
+    wired?.start()
     print("mock: pairing on port \(port + 1); connect a client to this Mac's address")
     RunLoop.main.run()
 } catch {

@@ -104,8 +104,10 @@ public enum PaperboatPaths {
 
     #if PAPERBOAT_DEV_SECRET
     /// The development secret both Macs hold, written by Scripts/deploy.sh.
-    /// See `PaperboatSecurity.developmentKey`.
-    static var secret: URL { support.appendingPathComponent("secret") }
+    /// See `PaperboatSecurity.developmentKey`. Only read, so it makes no
+    /// folder: the mock host reads it beside a real installation, in the
+    /// user's own home.
+    static var secret: URL { library.appendingPathComponent("Application Support/Paperboat/secret") }
     #endif
 }
 

@@ -157,13 +157,15 @@ public final class HostDirectory {
     /// host paired under another name (at home by its Bonjour name, away by
     /// its Tailscale name) is recognised and not asked to pair again.
     /// `force` asks even if this address was asked before in this run.
+    /// `dialing` is where the question goes when that is not `address`
+    /// itself (a forward on the loopback that leads there).
     public func resolve(_ address: String, force: Bool, pairingPort: UInt16 = Paperboat.pairingPort,
-                        completion: @escaping () -> Void) {
+                        dialing: String? = nil, completion: @escaping () -> Void) {
         let normalized = Discovery.normalized(address)
         guard !made, !normalized.isEmpty, hostID(for: address) == nil,
               force || !asked.contains(normalized) else { return completion() }
         asked.insert(normalized)
-        let probe = HostProbe(host: address, port: pairingPort)
+        let probe = HostProbe(host: dialing ?? address, port: pairingPort)
         resolving.append(probe)
         probe.start(timeout: 2) { [weak self, weak probe] identity in
             if let identity {
@@ -189,14 +191,15 @@ public final class HostDirectory {
     /// `timeout`. For a device that knows a Mac under several names (at
     /// home, on Tailscale) and cannot know which one works where it is now.
     public func locate(id: String, among addresses: [String], timeout: TimeInterval = 3,
-                       pairingPort: (String) -> UInt16 = { _ in Paperboat.pairingPort },
+                       pairingEndpoint: (String) -> (host: String, port: UInt16) = { ($0, Paperboat.pairingPort) },
                        completion: @escaping (String?) -> Void) {
         var waiting = addresses.count
         var answered = false
         guard waiting > 0 else { return completion(nil) }
         var asking: [HostProbe] = []
         for address in addresses {
-            let probe = HostProbe(host: address, port: pairingPort(address))
+            let endpoint = pairingEndpoint(address)
+            let probe = HostProbe(host: endpoint.host, port: endpoint.port)
             asking.append(probe)
             probes.append(probe)
             probe.start(timeout: timeout) { [weak self] identity in

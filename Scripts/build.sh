@@ -126,6 +126,8 @@ HELPER="$APP/Contents/Library/LoginItems/Paperboat Host.app"
 bundle "$APP" Paperboat Support/Client-Info.plist "$PAPERBOAT_ID" "$PAPERBOAT_FORMER_ID" paperboat-appcast.xml
 # The Dock icon while another Mac's windows are here (ClientApp.showControlling).
 cp Support/PaperboatControlling.png "$APP/Contents/Resources/PaperboatControlling.png"
+# Whose code is inside, and under which licenses.
+cp THIRD-PARTY-NOTICES.md "$APP/Contents/Resources/THIRD-PARTY-NOTICES.md"
 # Paperboat Host keeps its own identifier, so that the Screen Recording and
 # Accessibility permissions a Mac gave it stay; macOS starts it as Paperboat's
 # login item (SMAppService.loginItem) once sharing is on.

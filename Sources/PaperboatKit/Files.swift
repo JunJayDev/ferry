@@ -23,12 +23,17 @@ public struct FileDrop: Codable, Equatable {
     public var x: Double
     public var y: Double
     public var files: [File]
+    /// True: the files are only saved (in the host's Downloads folder), not
+    /// dropped anywhere; `x` and `y` mean nothing. Only to a host whose
+    /// `Welcome.sendsFiles` is true: an older one would drop them.
+    public var saveOnly: Bool?
 
-    public init(id: UInt32, x: Double, y: Double, files: [File]) {
+    public init(id: UInt32, x: Double, y: Double, files: [File], saveOnly: Bool? = nil) {
         self.id = id
         self.x = x
         self.y = y
         self.files = files
+        self.saveOnly = saveOnly
     }
 
     /// The most one drop may carry.
@@ -97,6 +102,23 @@ public struct FileChunkHeader: Equatable {
         let header = FileChunkHeader(drop: read(0, UInt32.self), file: read(4, UInt16.self), offset: read(6, UInt64.self))
         return (header, data.subdata(in: (start + size)..<data.endIndex))
     }
+}
+
+/// Files the client's user copied on the host (in Finder, with Copy), which
+/// the client may fetch with `fetchCopiedFiles`. Folders are left out.
+/// `files` empty: what is copied there now is not files.
+public struct CopiedFiles: Codable, Equatable {
+    public var id: UInt32
+    public var files: [FileDrop.File]
+
+    public init(id: UInt32, files: [FileDrop.File]) {
+        self.id = id
+        self.files = files
+    }
+
+    public var totalSize: Int { files.reduce(0) { $0 + $1.size } }
+    /// Within what one transfer may carry (`FileDrop.limit`, `maxFiles`).
+    public var fits: Bool { files.count <= FileDrop.maxFiles && totalSize <= FileDrop.limit }
 }
 
 /// How a drop went on the host.

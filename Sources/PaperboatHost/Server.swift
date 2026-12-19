@@ -1,5 +1,6 @@
 import Foundation
 import PaperboatKit
+import PaperboatWired
 import Network
 
 /// Listens for clients: up to `Paperboat.maxDevices` devices at once, each
@@ -9,6 +10,8 @@ final class Server {
     let port: UInt16
     private let listener: SessionListener
     private let pairing: PairingServer
+    /// iPhones and iPads connected to this Mac by cable reach both through it.
+    private let wired: WiredBridge
     var listening: SharingListeners { SharingListeners(session: listener.state, pairing: pairing.state) }
     private let store = PairingStore()
     private var storeWatcher: DispatchSourceFileSystemObject?
@@ -28,6 +31,8 @@ final class Server {
         let identity = DeviceIdentity.current()
         listener = SessionListener(port: port, service: Discovery.service(for: identity))
         pairing = try PairingServer(identity: identity, store: store)
+        wired = WiredBridge(greeting: Wired.Greeting(id: identity.id, name: identity.name),
+                            sessionPort: port, pairingPort: Paperboat.pairingPort)
     }
 
     /// The Macs whose clients may connect, besides, in a development build,
@@ -84,6 +89,7 @@ final class Server {
             self.onSessionChange?()
         }
         pairing.start()
+        wired.start()
     }
 
     /// `completion` runs once the client's windows are back where they came
@@ -95,6 +101,7 @@ final class Server {
         candidates.removeAll()
         listener.stop()
         pairing.stop()
+        wired.stop()
         storeWatcher?.cancel()
         let done = DispatchGroup()
         for session in ending {
